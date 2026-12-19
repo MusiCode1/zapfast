@@ -161,8 +161,12 @@ jobs:
           name: source
       - run: tar xzf zapfast-he-source.tar.gz
       - uses: dtolnay/rust-toolchain@stable
+      # PowerShell, as in upstream's release workflow: its PATH finds
+      # Strawberry Perl, which the vendored OpenSSL build needs. Git Bash's
+      # perl lacks Locale::Maketext::Simple, and Configure fails.
       - name: Build
         working-directory: zapfast
+        shell: pwsh
         run: cargo build --locked --release --target x86_64-pc-windows-msvc
       # As on Linux, no portable marker, so it does not update itself to
       # an upstream release.
