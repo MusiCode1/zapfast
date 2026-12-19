@@ -11,7 +11,7 @@ set -euo pipefail
 
 here=$(cd -- "$(dirname -- "$0")" && pwd)
 src=$1
-notes=$2
+notes=$(realpath -m -- "$2")
 upstream=crmne/zapfast
 
 cd "$src"
