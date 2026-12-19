@@ -1,0 +1,206 @@
+name: Build the Hebrew edition
+
+# Upstream main with the pull requests in compose/prs.txt merged over it
+# (compose/compose.sh), built for Linux and Windows and published as a
+# release. Runs every six hours and builds only when upstream main, one of
+# the pull requests, or this branch changed since the last release.
+on:
+  schedule:
+    - cron: '23 */6 * * *'
+  push:
+    branches: [zapfast-he]
+  workflow_dispatch:
+    inputs:
+      force:
+        description: Build even if this source was released already
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: zapfast-he
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  compose:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      build: ${{ steps.key.outputs.build }}
+      tag: ${{ steps.key.outputs.tag }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: he
+      - name: Decide whether this source was built already
+        id: key
+        env:
+          FORCE: ${{ inputs.force }}
+        run: |
+          set -euo pipefail
+          {
+            git -C he rev-parse HEAD:compose HEAD:dist HEAD:.github/workflows/build.yml
+            git ls-remote https://github.com/crmne/zapfast.git refs/heads/main
+            grep -Ev '^[[:space:]]*(#|$)' he/compose/prs.txt | while read -r pr _; do
+              echo "$pr $(gh api "repos/crmne/zapfast/pulls/$pr" --jq '.state + " " + .head.sha')"
+            done
+          } | tee key-input.txt
+          key=$(sha256sum key-input.txt | cut -c1-10)
+          build=true
+          if [[ $FORCE != true ]] && gh release list --repo "$GITHUB_REPOSITORY" --limit 100 \
+              --json tagName --jq '.[].tagName' | grep -q -- "-$key\$"; then
+            echo "Released already for $key"
+            build=false
+          fi
+          echo "build=$build" >> "$GITHUB_OUTPUT"
+          echo "tag=he-$(date -u +%Y%m%d)-$key" >> "$GITHUB_OUTPUT"
+      - name: Merge the pull requests over upstream main
+        if: steps.key.outputs.build == 'true'
+        run: |
+          git clone --quiet --filter=blob:none https://github.com/crmne/zapfast.git src
+          bash he/compose/compose.sh src composed.md
+          git -C src archive --format=tar.gz --prefix=zapfast/ -o "$PWD/zapfast-he-source.tar.gz" HEAD
+          cat he/dist/release-notes.md composed.md > release-notes.md
+          {
+            echo
+            echo "Composed source: \`$(git -C src rev-parse --short=10 HEAD)\`, in \`zapfast-he-source.tar.gz\`."
+          } >> release-notes.md
+      - uses: actions/upload-artifact@v7
+        if: steps.key.outputs.build == 'true'
+        with:
+          name: source
+          path: |
+            zapfast-he-source.tar.gz
+            release-notes.md
+
+  # The project's own tests, on the merged source.
+  test:
+    needs: compose
+    if: needs.compose.outputs.build == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: source
+      - run: tar xzf zapfast-he-source.tar.gz
+      - name: GUI build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libxkbcommon-dev libwayland-dev libgl1-mesa-dev libasound2-dev libpipewire-0.3-dev clang libclang-dev cmake perl
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Tests (all features, which include the layout tests)
+        working-directory: zapfast
+        run: cargo test --locked --all-targets --all-features
+
+  # Built in Debian 12, as upstream releases are, so the binary runs on
+  # glibc 2.35 and newer. ZAPFAST_SEPARATE_COPY leaves the port every
+  # ZapFast shares to an installed copy, so this one runs beside it
+  # (compose/patches/20-separate-copy.patch).
+  linux:
+    needs: compose
+    if: needs.compose.outputs.build == 'true'
+    runs-on: ubuntu-24.04
+    container: debian:12
+    timeout-minutes: 60
+    steps:
+      - name: GUI build dependencies
+        run: |
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            ca-certificates curl git build-essential pkg-config \
+            libxkbcommon-dev libwayland-dev libgl1-mesa-dev libasound2-dev \
+            libpipewire-0.3-dev clang libclang-dev cmake perl
+      - uses: actions/download-artifact@v8
+        with:
+          name: source
+      - run: tar xzf zapfast-he-source.tar.gz
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build
+        working-directory: zapfast
+        env:
+          ZAPFAST_SEPARATE_COPY: '1'
+        run: cargo build --locked --release
+      # No zapfast-portable.txt: without it the app does not replace itself
+      # with an upstream release, which has no Hebrew.
+      - name: Package
+        run: |
+          name=zapfast-he-linux-x86_64
+          mkdir "$name"
+          cp zapfast/target/release/zapfast zapfast/LICENSE zapfast/THIRD-PARTY-NOTICES.md \
+            zapfast/packaging/icons/zapfast.svg "$name/"
+          tar czf "$name.tar.gz" "$name"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: linux
+          path: zapfast-he-linux-x86_64.tar.gz
+
+  # Unsigned: Windows SmartScreen warns before the first run.
+  windows:
+    needs: compose
+    if: needs.compose.outputs.build == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: he
+          sparse-checkout: dist
+      - uses: actions/download-artifact@v8
+        with:
+          name: source
+      - run: tar xzf zapfast-he-source.tar.gz
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build
+        working-directory: zapfast
+        run: cargo build --locked --release --target x86_64-pc-windows-msvc
+      # As on Linux, no portable marker, so it does not update itself to
+      # an upstream release.
+      - name: Package
+        run: |
+          name=ZapFast-Hebrew
+          mkdir "$name"
+          cp zapfast/target/x86_64-pc-windows-msvc/release/zapfast.exe \
+            zapfast/LICENSE zapfast/THIRD-PARTY-NOTICES.md "$name/"
+          cp he/dist/windows-readme.txt "$name/README-HE.txt"
+          7z a ZapFast-Hebrew-Windows-x64.zip "$name"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows
+          path: ZapFast-Hebrew-Windows-x64.zip
+
+  release:
+    needs: [compose, test, linux, windows]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ needs.compose.outputs.tag }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          merge-multiple: true
+      - name: Publish
+        run: |
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "ZapFast בעברית ($TAG)" --notes-file release-notes.md --latest \
+            ZapFast-Hebrew-Windows-x64.zip zapfast-he-linux-x86_64.tar.gz zapfast-he-source.tar.gz
+      - name: Keep the five newest releases
+        run: |
+          gh release list --repo "$GITHUB_REPOSITORY" --limit 100 --json tagName,createdAt \
+            --jq 'map(select(.tagName | startswith("he-"))) | sort_by(.createdAt) | reverse | .[5:] | .[].tagName' |
+            while read -r tag; do
+              gh release delete "$tag" --repo "$GITHUB_REPOSITORY" --cleanup-tag --yes
+            done

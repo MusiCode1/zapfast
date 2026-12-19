@@ -1,0 +1,6 @@
+# Pull requests of crmne/zapfast merged over main, in this order.
+# 1403, 1404 and 1405 stack on one another; 1499 is the Hebrew translation.
+1403 right-to-left reading order
+1404 Arabic translation
+1405 mirrored interface for right-to-left languages
+1499 Hebrew translation

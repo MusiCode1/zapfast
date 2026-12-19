@@ -1,0 +1,37 @@
+diff --git a/src/single_instance.rs b/src/single_instance.rs
+index 2f3e82f..dab9195 100644
+--- a/src/single_instance.rs
++++ b/src/single_instance.rs
+@@ -30,6 +30,11 @@ const LEGACY_REQUEST_LIMIT: usize = 256;
+ const REQUEST_TIME: Duration = Duration::from_secs(1);
+ /// Time to wait for an older copy's reply.
+ const REPLY_TIME: Duration = Duration::from_secs(5);
++/// Whether this build asks and answers the fixed port. A build made with
++/// `ZAPFAST_SEPARATE_COPY` set runs beside an installed ZapFast, with its own
++/// data and its own lock, so it leaves the port, which every copy on the
++/// machine shares (a Flatpak's included), to that one.
++const SHARES_LEGACY_PORT: bool = option_env!("ZAPFAST_SEPARATE_COPY").is_none();
+ 
+ pub enum Outcome {
+     /// This process owns the instance guard.
+@@ -114,14 +119,18 @@ pub fn acquire(dir: &Path, waker: &crate::backend::Waker, verb: &str) -> Outcome
+     // asked of one surfaces its window rather than running a second ZapFast
+     // beside it.
+     let legacy = legacy_verb(verb);
+-    if legacy_instance_answers(legacy) {
++    if SHARES_LEGACY_PORT && legacy_instance_answers(legacy) {
+         return if legacy == verb {
+             Outcome::Surfaced
+         } else {
+             Outcome::Outdated
+         };
+     }
+-    let legacy = listen_legacy(Arc::clone(&commands), waker.clone()).err();
++    let legacy = if SHARES_LEGACY_PORT {
++        listen_legacy(Arc::clone(&commands), waker.clone()).err()
++    } else {
++        None
++    };
+     Outcome::Only(Guard {
+         commands,
+         legacy,
