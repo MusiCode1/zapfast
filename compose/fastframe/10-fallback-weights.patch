@@ -750,10 +750,10 @@ index 187f3f8..be4a12b 100644
          .collect()
 diff --git a/crates/fastframe-fonts/src/system/partial.rs b/crates/fastframe-fonts/src/system/partial.rs
 new file mode 100644
-index 0000000..d38f66b
+index 0000000..91103e3
 --- /dev/null
 +++ b/crates/fastframe-fonts/src/system/partial.rs
-@@ -0,0 +1,383 @@
+@@ -0,0 +1,390 @@
 +//! Scripts the interface face maps only a few characters of.
 +//!
 +//! epaint draws each character with the first face in the family that maps
@@ -831,15 +831,23 @@ index 0000000..d38f66b
 +        .collect();
 +    let mut kept: Vec<(u32, u32)> = Vec::new();
 +    let mut left = 0_usize;
++    // The scripts characters were handed over from, for the log: the face
++    // leaves most of `partial` unmapped.
++    let mut names: Vec<&str> = Vec::new();
 +    for (code, glyph) in font.charmap().mappings() {
-+        let handed = char::from_u32(code).is_some_and(|character| {
++        let handed = char::from_u32(code).and_then(|character| {
++            let script = scripts.get(character);
 +            partial
 +                .iter()
-+                .any(|(script, _)| *script == scripts.get(character))
-+                && fallbacks.iter().any(|fallback| draws(fallback, character))
++                .find(|(each, _)| *each == script)
++                .filter(|_| fallbacks.iter().any(|fallback| draws(fallback, character)))
++                .map(|(_, name)| *name)
 +        });
-+        if handed {
++        if let Some(name) = handed {
 +            left += 1;
++            if !names.contains(&name) {
++                names.push(name);
++            }
 +        } else {
 +            kept.push((code, glyph.to_u32()));
 +        }
@@ -847,7 +855,6 @@ index 0000000..d38f66b
 +    if left == 0 {
 +        return None;
 +    }
-+    let names: Vec<&str> = partial.iter().map(|(_, name)| *name).collect();
 +    log::info!(
 +        "the interface face maps {left} characters of {} without drawing the script; its fallback draws them",
 +        names.join(", ")
