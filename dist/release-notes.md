@@ -4,7 +4,7 @@
 
 **Linux:** ב־`zapfast-he-linux-x86_64.tar.gz` יש קובץ הרצה אחד. הוא נבנה כך שירוץ לצד ה־Flatpak הרשמי, ושומר את הנתונים שלו ב־`~/.config/zapfast` וב־`~/.local/state/zapfast`. התקנה רשמית שאינה Flatpak משתמשת באותן תיקיות, ולכן אין להריץ אותו לצידה.
 
-**Linux, Flatpak:** את `ZapFast-Hebrew-x86_64.flatpak` מתקינים ב־`flatpak install --user ZapFast-Hebrew-x86_64.flatpak`. הוא מותקן לצד ה־Flatpak הרשמי, עם נתונים משלו, ומשתמש באותו runtime ‏(`org.freedesktop.Platform` 26.08 מ־Flathub). כדי לעדכן, מתקינים באותה פקודה את הקובץ מ־Release חדש.
+**Linux, Flatpak:** את `ZapFast-Hebrew-x86_64.flatpak` מתקינים ב־`flatpak install --user ZapFast-Hebrew-x86_64.flatpak`. הוא מותקן לצד ה־Flatpak הרשמי, עם נתונים משלו, ומשתמש באותו runtime ‏(`org.freedesktop.Platform` 26.08 מ־Flathub). כדי לעדכן, מתקינים את הקובץ מ־Release חדש ב־`flatpak install --user --reinstall ZapFast-Hebrew-x86_64.flatpak`: בלי `--reinstall`, ‏Flatpak עוצר ב־"already installed". הנתונים נשארים, והגרסה החדשה עולה בפתיחה הבאה.
 
 הבנייה לא מתעדכנת לבד. אחרי שמפעילים אותה, אין לחזור לגרסה רשמית ישנה יותר.
 
