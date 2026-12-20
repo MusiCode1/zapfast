@@ -1,8 +1,8 @@
 name: Build the Hebrew edition
 
 # Upstream main with the pull requests in compose/prs.txt merged over it
-# (compose/compose.sh), built for Linux and Windows and published as a
-# release. Runs every six hours and builds only when upstream main, one of
+# and the patches in compose/ applied (compose/compose.sh), built for Linux
+# and Windows and published as a release. Runs every six hours and builds only when upstream main, one of
 # the pull requests, or this branch changed since the last release.
 on:
   schedule:
@@ -29,7 +29,9 @@ env:
 jobs:
   compose:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    # cargo fetches the git dependencies to write fastframe-fonts' patch
+    # into Cargo.lock.
+    timeout-minutes: 25
     outputs:
       build: ${{ steps.key.outputs.build }}
       tag: ${{ steps.key.outputs.tag }}

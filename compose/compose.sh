@@ -1,12 +1,14 @@
 #!/usr/bin/env bash
 # Builds the Hebrew edition's source tree in a clone of crmne/zapfast:
 # upstream main, then each open pull request in prs.txt merged in order,
-# then the patches in patches/. Conflicts between the pull requests are
-# resolved from rr-cache/ (git rerere); a conflict it does not know stops
-# the run, so the edition never builds from a half-merged tree.
+# then the patches in patches/, then fastframe-fonts with the patches in
+# fastframe/. Conflicts between the pull requests are resolved from
+# rr-cache/ (git rerere); a conflict it does not know stops the run, so the
+# edition never builds from a half-merged tree.
 #
 # Usage: compose.sh <clone of crmne/zapfast on main> <notes file to write>
-# Needs gh, signed in or with GH_TOKEN, to read the pull requests' state.
+# Needs gh, signed in or with GH_TOKEN, to read the pull requests' state,
+# and cargo.
 set -euo pipefail
 
 here=$(cd -- "$(dirname -- "$0")" && pwd)
@@ -67,4 +69,42 @@ fi
   echo
   echo "Local patches: $(cd "$here/patches" && ls -- *.patch | tr '\n' ' ')"
 } >> "$notes"
+
+# fastframe-fonts at the tag Cargo.toml pins, with the patches in
+# fastframe/, packaged as a crate of its own (its workspace settings
+# written out) into he-vendor/ and patched in for crmne/fastframe's. A patch
+# that no longer applies, or a Cargo.toml that no longer pins a tag, stops
+# the run. Any recent cargo packages it: the toolchain fastframe pins is not
+# needed, so the runner's stable is used rather than downloading it.
+ff_patches=("$here"/fastframe/*.patch)
+if ((${#ff_patches[@]})); then
+  fastframe=https://github.com/crmne/fastframe
+  tag=$(sed -nE "s|^fastframe-fonts = \{ git = \"$fastframe\", tag = \"([^\"]+)\".*|\1|p" Cargo.toml)
+  if [[ -z $tag ]]; then
+    echo "::error::Cargo.toml no longer pins fastframe-fonts to a $fastframe tag; update compose/fastframe"
+    exit 1
+  fi
+  work=$(mktemp -d)
+  git clone --quiet --depth 1 --branch "$tag" "$fastframe.git" "$work/fastframe"
+  for patch in "${ff_patches[@]}"; do
+    git -C "$work/fastframe" apply --index --whitespace=nowarn "$patch"
+  done
+  (cd "$work/fastframe" && RUSTUP_TOOLCHAIN=stable CARGO_TARGET_DIR="$work/target" \
+    cargo package --quiet -p fastframe-fonts --no-verify --allow-dirty)
+  tar xzf "$work"/target/package/fastframe-fonts-*.crate -C "$work"
+  mkdir -p he-vendor
+  mv "$work"/fastframe-fonts-[0-9]* he-vendor/fastframe-fonts
+  cat >> Cargo.toml <<EOF
+
+# The Hebrew edition's fastframe-fonts: crmne/fastframe $tag with the patches
+# in zapfast-he's compose/fastframe, vendored by compose/compose.sh.
+[patch."$fastframe"]
+fastframe-fonts = { path = "he-vendor/fastframe-fonts" }
+EOF
+  # Writes the patch into Cargo.lock and leaves every other package as it is.
+  RUSTUP_TOOLCHAIN=stable cargo metadata --quiet --format-version 1 > /dev/null
+  git add -- he-vendor/fastframe-fonts Cargo.toml Cargo.lock
+  git commit --quiet -m "Hebrew edition: fastframe-fonts $tag with patches"
+  echo "fastframe-fonts: $tag with $(cd "$here/fastframe" && ls -- *.patch | tr '\n' ' ')" >> "$notes"
+fi
 echo "Composed $(git rev-parse --short=10 HEAD)"

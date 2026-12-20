@@ -1,0 +1,1139 @@
+diff --git a/crates/fastframe-fonts/Cargo.toml b/crates/fastframe-fonts/Cargo.toml
+index a16a8ce..628c8e1 100644
+--- a/crates/fastframe-fonts/Cargo.toml
++++ b/crates/fastframe-fonts/Cargo.toml
+@@ -25,6 +25,10 @@ egui.workspace = true
+ skrifa = "0.50"
+ # Maps font files while probing, so only their headers are read.
+ memmap2 = "0.9"
++# The Unicode script of each character, so the interface face can leave a
++# script it maps only a few characters of to that script's fallback. Already
++# in ZapFast's tree, through `url`.
++icu_properties = { version = "2", default-features = false, features = ["compiled_data"] }
+ # The per-user font and home directories. Already in ZapFast and Spotifast.
+ directories.workspace = true
+ log.workspace = true
+diff --git a/crates/fastframe-fonts/src/lib.rs b/crates/fastframe-fonts/src/lib.rs
+index 7b50a61..e1e96af 100644
+--- a/crates/fastframe-fonts/src/lib.rs
++++ b/crates/fastframe-fonts/src/lib.rs
+@@ -284,7 +284,7 @@ impl FontSetup {
+         system_monospace: Option<&'static system::Interface>,
+     ) -> FontDefinitions {
+         let mut fonts = FontDefinitions::default();
+-        let face = |weight: Weight| primary_face(interface, weight).map(Arc::new);
++        let face = |weight: Weight| primary_face(interface, weight, fallbacks).map(Arc::new);
+         let regular = face(Weight::Regular);
+         let has_primary = regular.is_some();
+         if let Some(regular) = regular {
+@@ -307,7 +307,7 @@ impl FontSetup {
+             Monospace::EguiDefault => None,
+             Monospace::Inter => has_primary.then(|| INTER_REGULAR.to_owned()),
+             Monospace::System => system_monospace.map(|face| {
+-                let data = system_face(face, Weight::Regular);
++                let data = system_face(face, Weight::Regular, &[]);
+                 fonts
+                     .font_data
+                     .insert(SYSTEM_MONOSPACE.to_owned(), Arc::new(data));
+@@ -351,31 +351,47 @@ impl FontSetup {
+         }
+ 
+         // Installed fonts come last, so they never replace the interface
+-        // face's Latin or the companions' glyphs.
++        // face's Latin or the companions' glyphs. Each weight's family draws
++        // a fallback at that weight where the face varies in weight or its
++        // family has a heavier face that draws the script, so a bold title
++        // in Hebrew is bold; elsewhere at regular.
+         for fallback in fallbacks {
+-            let mut data = FontData::from_static(fallback.bytes);
+-            data.index = fallback.index;
+-            data.tweak.scale = fallback.scale;
+-            // A variable CJK face can default to Thin (100). Installed
+-            // fallbacks are selected as regular faces, so draw them at 400.
+-            if let Ok(font) = skrifa::FontRef::from_index(fallback.bytes, fallback.index)
+-                && let Some(axis) = font
+-                    .axes()
+-                    .iter()
+-                    .find(|axis| axis.tag().to_be_bytes() == *b"wght")
+-            {
+-                data.tweak.coords = VariationCoords::new([(
+-                    b"wght",
+-                    Weight::Regular
+-                        .value()
+-                        .clamp(axis.min_value(), axis.max_value()),
+-                )]);
+-            }
++            let regular = fallback_face(
++                fallback.bytes,
++                fallback.index,
++                fallback.scale,
++                Weight::Regular,
++            );
+             fonts
+                 .font_data
+-                .insert(fallback.name.clone(), Arc::new(data));
+-            for family in fonts.families.values_mut() {
+-                family.push(fallback.name.clone());
++                .insert(fallback.name.clone(), Arc::new(regular));
++            let varies = skrifa::FontRef::from_index(fallback.bytes, fallback.index)
++                .is_ok_and(|font| system::varies_in_weight(&font));
++            let mut weighted: Vec<(FontFamily, String)> = Vec::new();
++            for weight in &self.weights {
++                if *weight == Weight::Regular {
++                    continue;
++                }
++                let face = fallback
++                    .weights
++                    .iter()
++                    .find(|face| face.weight == *weight)
++                    .map(|face| (face.bytes, face.index))
++                    .or_else(|| varies.then_some((fallback.bytes, fallback.index)));
++                let Some((bytes, index)) = face else {
++                    continue;
++                };
++                let name = format!("{}-{}", fallback.name, weight_suffix(*weight));
++                let data = fallback_face(bytes, index, fallback.scale, *weight);
++                fonts.font_data.insert(name.clone(), Arc::new(data));
++                weighted.push((weight.family(), name));
++            }
++            for (family, names) in &mut fonts.families {
++                let name = weighted
++                    .iter()
++                    .find(|(each, _)| each == family)
++                    .map_or(&fallback.name, |(_, name)| name);
++                names.push(name.clone());
+             }
+         }
+         // epaint puts every fallback glyph on the leading face's baseline,
+@@ -395,22 +411,65 @@ impl FontSetup {
+ 
+ /// The interface face at `weight`: the platform's when one was found, else
+ /// Inter (with the `inter` feature), else none.
+-fn primary_face(interface: Option<&system::Interface>, weight: Weight) -> Option<FontData> {
++fn primary_face(
++    interface: Option<&system::Interface>,
++    weight: Weight,
++    fallbacks: &'static [system::Fallback],
++) -> Option<FontData> {
+     match interface {
+-        Some(interface) => Some(system_face(interface, weight)),
++        Some(interface) => Some(system_face(interface, weight, fallbacks)),
+         None => inter_face(weight),
+     }
+ }
+ 
+-/// A system face at `weight`, with its variation coordinates.
+-fn system_face(found: &system::Interface, weight: Weight) -> FontData {
++/// A system face at `weight`, with its variation coordinates, leaving to
++/// `fallbacks` the characters of any script it maps only a few of (see
++/// [`system::without_partial_scripts`]).
++fn system_face(
++    found: &system::Interface,
++    weight: Weight,
++    fallbacks: &'static [system::Fallback],
++) -> FontData {
+     let face = found.face(weight);
+-    let mut data = FontData::from_static(face.bytes);
+-    data.index = face.index;
++    let (bytes, index) = system::without_partial_scripts(face.bytes, face.index, fallbacks)
++        .map_or((face.bytes, face.index), |copy| (copy, 0));
++    let mut data = FontData::from_static(bytes);
++    data.index = index;
+     data.tweak.coords = VariationCoords::new(face.coords.iter().map(|(tag, value)| (tag, *value)));
+     data
+ }
+ 
++/// An installed fallback face drawn at `weight`: a face that varies in
++/// weight is set to it (a variable CJK face can default to Thin, 100),
++/// clamped to its range; a static face is drawn as it is.
++fn fallback_face(bytes: &'static [u8], index: u32, scale: f32, weight: Weight) -> FontData {
++    let mut data = FontData::from_static(bytes);
++    data.index = index;
++    data.tweak.scale = scale;
++    if let Ok(font) = skrifa::FontRef::from_index(bytes, index)
++        && let Some(axis) = font
++            .axes()
++            .iter()
++            .find(|axis| axis.tag().to_be_bytes() == *b"wght")
++    {
++        data.tweak.coords = VariationCoords::new([(
++            b"wght",
++            weight.value().clamp(axis.min_value(), axis.max_value()),
++        )]);
++    }
++    data
++}
++
++/// What a fallback's font data key ends in at `weight`.
++const fn weight_suffix(weight: Weight) -> &'static str {
++    match weight {
++        Weight::Regular => "regular",
++        Weight::Medium => "medium",
++        Weight::SemiBold => "semibold",
++        Weight::Bold => "bold",
++    }
++}
++
+ /// The optical size Inter is drawn at: its display cut, the top of its
+ /// `opsz` axis, whose tighter spacing and narrower letters read better in
+ /// an interface than the looser text cut at 14.
+@@ -733,17 +792,74 @@ mod tests {
+             bytes,
+             index: 0,
+             scale: 1.0,
++            weights: Vec::new(),
+         }]));
+         let fonts = FontSetup::default().definitions_with(fallbacks, None, None);
+         assert_eq!(
+             fonts.font_data["fallback-han"].tweak.coords,
+             VariationCoords::new([(b"wght", 400.0)])
+         );
+-        for family in fonts.families.values() {
+-            assert_eq!(family.last().map(String::as_str), Some("fallback-han"));
++        // The face varies in weight, so each weight's family draws it at
++        // that weight: a bold title in Chinese is bold.
++        for (family, names) in &fonts.families {
++            let last = names.last().expect("a fallback");
++            match Weight::ALL
++                .into_iter()
++                .find(|weight| *weight != Weight::Regular && weight.family() == *family)
++            {
++                Some(weight) => {
++                    assert_eq!(*last, format!("fallback-han-{}", weight_suffix(weight)));
++                    assert_eq!(
++                        fonts.font_data[last].tweak.coords,
++                        VariationCoords::new([(b"wght", weight.value())]),
++                        "{weight:?}"
++                    );
++                }
++                None => assert_eq!(last, "fallback-han", "{family:?}"),
++            }
+         }
+     }
+ 
++    /// A family without a weight axis draws its heavier weights from faces
++    /// of their own (Segoe UI Semibold, IBM Plex Sans Hebrew Bold), and the
++    /// regular face draws the weights the family lacks.
++    #[test]
++    fn static_fallbacks_draw_heavier_weights_from_their_family() {
++        let regular: &'static [u8] = include_bytes!("../tests/fixtures/yi/YiTest.ttf");
++        let bold: &'static [u8] = include_bytes!("../tests/fixtures/yi/YiTallLineGap.ttf");
++        let fallbacks = Box::leak(Box::new([system::Fallback {
++            name: "fallback-yi".into(),
++            bytes: regular,
++            index: 0,
++            scale: 1.2,
++            weights: vec![system::WeightFace {
++                weight: Weight::Bold,
++                bytes: bold,
++                index: 0,
++            }],
++        }]));
++        let fonts = FontSetup::default().definitions_with(fallbacks, None, None);
++        let drawn = |family: &FontFamily| -> &[u8] {
++            let name = fonts.families[family].last().expect("a fallback");
++            (*fonts.font_data[name].font).as_ref()
++        };
++        assert_eq!(drawn(&Weight::Bold.family()), bold);
++        for weight in [Weight::Regular, Weight::Medium, Weight::SemiBold] {
++            assert_eq!(drawn(&weight.family()), regular, "{weight:?}");
++        }
++        assert_eq!(drawn(&FontFamily::Monospace), regular);
++        let tweak = &fonts.font_data["fallback-yi-bold"].tweak;
++        assert!((tweak.scale - 1.2).abs() < f32::EPSILON, "the face's scale");
++        assert_eq!(tweak.coords, VariationCoords::default());
++        let fonts = FontSetup::default()
++            .weights(&[Weight::SemiBold])
++            .definitions_with(fallbacks, None, None);
++        assert!(
++            !fonts.font_data.contains_key("fallback-yi-bold"),
++            "only chosen weights are registered"
++        );
++    }
++
+     #[test]
+     fn variable_fallbacks_clamp_regular_to_the_supported_weight_range() {
+         let fallbacks = Box::leak(Box::new([system::Fallback {
+@@ -751,6 +867,7 @@ mod tests {
+             bytes: include_bytes!("../tests/fixtures/cjk/CjkMediumToBlackTest.otf"),
+             index: 0,
+             scale: 1.0,
++            weights: Vec::new(),
+         }]));
+         let fonts = FontSetup::default().definitions_with(fallbacks, None, None);
+         assert_eq!(
+@@ -771,6 +888,7 @@ mod tests {
+                 bytes,
+                 index,
+                 scale: 1.0,
++                weights: Vec::new(),
+             }]));
+             let fonts = FontSetup::default().definitions_with(fallbacks, None, None);
+             let data = &fonts.font_data["fallback-han"];
+@@ -786,6 +904,7 @@ mod tests {
+             bytes: include_bytes!("../tests/fixtures/yi/YiTest.ttf"),
+             index: 0,
+             scale: 1.0,
++            weights: Vec::new(),
+         }]));
+         let fonts = FontSetup::default().definitions_with(fallbacks, None, None);
+         assert_eq!(
+@@ -801,17 +920,19 @@ mod tests {
+             bytes: INTER,
+             index: 0,
+             scale: 1.1,
++            weights: Vec::new(),
+         }]));
+         let fonts = FontSetup::default().definitions_with(fallbacks, None, None);
+         for names in fonts.families.values() {
+-            assert_eq!(names.last().map(String::as_str), Some("fallback-arabic"));
++            let last = names.last().expect("a fallback");
++            assert!(last.starts_with("fallback-arabic"), "{last}");
++            let tweak = &fonts.font_data[last].tweak;
++            assert!((tweak.scale - 1.1).abs() < f32::EPSILON, "{last}");
++            assert!(
++                tweak.y_offset_factor.abs() < f32::EPSILON,
++                "no shift of its own"
++            );
+         }
+-        let tweak = &fonts.font_data["fallback-arabic"].tweak;
+-        assert!((tweak.scale - 1.1).abs() < f32::EPSILON);
+-        assert!(
+-            tweak.y_offset_factor.abs() < f32::EPSILON,
+-            "no shift of its own"
+-        );
+     }
+ 
+     #[test]
+diff --git a/crates/fastframe-fonts/src/local.rs b/crates/fastframe-fonts/src/local.rs
+index 39ef34e..4121a61 100644
+--- a/crates/fastframe-fonts/src/local.rs
++++ b/crates/fastframe-fonts/src/local.rs
+@@ -243,6 +243,7 @@ mod tests {
+             bytes: include_bytes!("../tests/fixtures/yi/YiTest.ttf"),
+             index: 0,
+             scale: 1.0,
++            weights: Vec::new(),
+         };
+         let fallbacks = Box::leak(Box::new([fallback]));
+         let setup = FontSetup::default().primary(crate::TESTED_PRIMARY);
+diff --git a/crates/fastframe-fonts/src/system.rs b/crates/fastframe-fonts/src/system.rs
+index f15b4de..c39676c 100644
+--- a/crates/fastframe-fonts/src/system.rs
++++ b/crates/fastframe-fonts/src/system.rs
+@@ -28,11 +28,13 @@ mod interface;
+ #[cfg(target_os = "macos")]
+ mod macos;
+ mod monospace;
++mod partial;
+ 
+ #[cfg(test)]
+ pub(crate) use interface::{Choice, assemble as assemble_interface};
+ pub(crate) use interface::{Interface, interface};
+ pub(crate) use monospace::monospace;
++pub(crate) use partial::without_partial_scripts;
+ 
+ /// A choice of the first face of `path` for an interface weight, for tests.
+ #[cfg(test)]
+@@ -53,6 +55,24 @@ pub struct Fallback {
+     /// Size relative to Inter, so the script reads as large as Latin text
+     /// (above 1 only for small Arabic faces).
+     pub scale: f32,
++    /// Heavier faces of the same family, for the weights the face does not
++    /// draw itself: a family without a weight axis keeps each weight in a
++    /// file of its own (Segoe UI Semibold, IBM Plex Sans Hebrew Bold).
++    /// Empty for a face that varies in weight, which draws every weight,
++    /// and where no heavier face of the family draws the script; those
++    /// weights draw with the face itself.
++    pub weights: Vec<WeightFace>,
++}
++
++/// A face of a fallback's family that draws one [`Weight`](crate::Weight).
++#[derive(Clone, Debug, PartialEq)]
++pub struct WeightFace {
++    /// The weight it draws.
++    pub weight: crate::Weight,
++    /// The font file, memory-mapped for the life of the process.
++    pub bytes: &'static [u8],
++    /// The face within a collection.
++    pub index: u32,
+ }
+ 
+ /// A script Inter does not cover: its name, a character to probe for, and a
+@@ -151,6 +171,8 @@ pub(crate) struct Found {
+     pub(crate) index: u32,
+     /// The file it was read from, for the log.
+     pub(crate) path: std::path::PathBuf,
++    /// The family's heavier faces: see [`Fallback::weights`].
++    pub(crate) weights: Vec<WeightFace>,
+ }
+ 
+ fn adjusted(found: Found) -> Fallback {
+@@ -173,6 +195,7 @@ fn adjusted(found: Found) -> Fallback {
+         bytes: found.bytes,
+         index: found.index,
+         scale,
++        weights: found.weights,
+     }
+ }
+ 
+@@ -206,6 +229,27 @@ pub(crate) fn named(font: &skrifa::FontRef<'_>, family: &str) -> bool {
+     })
+ }
+ 
++/// The family a face's weights share, lowercased: its typographic family
++/// name, else its family name. Segoe UI Semibold and IBM Plex Sans Hebrew
++/// SemiBold name their family only in the typographic one.
++pub(crate) fn family_key(font: &skrifa::FontRef<'_>) -> String {
++    [
++        skrifa::string::StringId::TYPOGRAPHIC_FAMILY_NAME,
++        skrifa::string::StringId::FAMILY_NAME,
++    ]
++    .iter()
++    .find_map(|id| font.localized_strings(*id).english_or_first())
++    .map(|name| name.to_string().to_lowercase())
++    .unwrap_or_default()
++}
++
++/// Whether a face varies in weight, so one face draws every [`Weight`](crate::Weight).
++pub(crate) fn varies_in_weight(font: &skrifa::FontRef<'_>) -> bool {
++    font.axes()
++        .iter()
++        .any(|axis| axis.tag().to_be_bytes() == *b"wght")
++}
++
+ /// Whether a registered face already provides a usable outline.
+ fn already_draws(found: &[Found], probe: char) -> bool {
+     found.iter().any(|face| {
+@@ -343,7 +387,10 @@ pub(crate) use scan::scan;
+ /// call it.
+ #[cfg_attr(target_os = "macos", allow(dead_code))]
+ mod scan {
+-    use super::{FONT_SCAN_DEPTH, Found, SCRIPTS, draws, faces, is_font_file, map, map_for_life};
++    use super::{
++        FONT_SCAN_DEPTH, Found, SCRIPTS, WeightFace, draws, faces, is_font_file, map, map_for_life,
++    };
++    use crate::Weight;
+     use skrifa::MetadataProvider as _;
+     use skrifa::raw::TableProvider as _;
+     use std::collections::BTreeMap;
+@@ -402,13 +449,30 @@ mod scan {
+         pub(super) index: u32,
+     }
+ 
++    /// An upright face that draws at least one script, which may be a
++    /// heavier weight of a face chosen for it.
++    pub(super) struct Kin {
++        /// See [`super::family_key`].
++        pub(super) family: String,
++        pub(super) path: PathBuf,
++        pub(super) index: u32,
++        pub(super) weight: f32,
++        pub(super) stretch: skrifa::attribute::Stretch,
++        pub(super) variable: bool,
++        /// A bit per entry of [`SCRIPTS`] whose probe it draws.
++        pub(super) scripts: u64,
++    }
++
++    const _: () = assert!(SCRIPTS.len() <= 64, "a bit per script");
++
+     /// Finds the best face for each script and reads the files they live in.
+     pub(crate) fn scan() -> Vec<Found> {
+         let han = han_region(&locale());
+         let started = std::time::Instant::now();
+         let mut best: BTreeMap<&'static str, Candidate> = BTreeMap::new();
++        let mut kin: Vec<Kin> = Vec::new();
+         for dir in super::font_directories() {
+-            probe_dir(&dir, 0, han, &mut best);
++            probe_dir(&dir, 0, han, &mut best, &mut kin);
+         }
+         log::debug!(
+             "probed the system fonts in {:.1} ms, {} of {} scripts covered",
+@@ -447,11 +511,100 @@ mod scan {
+                 bytes,
+                 index: candidate.index,
+                 path: candidate.path.clone(),
++                weights: Vec::new(),
+             });
+         }
++        for (face, scripts) in found.iter_mut().zip(&serves) {
++            face.weights = heavier(face, scripts, &kin);
++        }
+         in_coverage_order(found, &serves)
+     }
+ 
++    /// The faces of `face`'s family that draw its heavier weights.
++    ///
++    /// Each of medium, semibold and bold takes the face nearest it among
++    /// `face` and the family's faces of its width that draw every script it
++    /// was chosen for (by position in [`SCRIPTS`]), ties going to the
++    /// heavier, as the interface face's weights are chosen. Where `face` is
++    /// nearest, it draws that weight itself. A face that varies in weight
++    /// draws them all.
++    fn heavier(face: &Found, serves: &[usize], kin: &[Kin]) -> Vec<WeightFace> {
++        let Ok(font) = skrifa::FontRef::from_index(face.bytes, face.index) else {
++            return Vec::new();
++        };
++        if super::varies_in_weight(&font) {
++            return Vec::new();
++        }
++        let family = super::family_key(&font);
++        let attributes = font.attributes();
++        let wanted = serves.iter().fold(0_u64, |bits, script| bits | 1 << script);
++        let kin: Vec<&Kin> = kin
++            .iter()
++            .filter(|other| {
++                other.family == family
++                    && other.stretch == attributes.stretch
++                    && !other.variable
++                    && other.scripts & wanted == wanted
++                    && !(other.path == face.path && other.index == face.index)
++            })
++            .collect();
++        let weights: Vec<f32> = kin.iter().map(|other| other.weight).collect();
++        let mut mapped: Vec<(&Path, &'static [u8])> = Vec::new();
++        nearest(attributes.weight.value(), &weights)
++            .into_iter()
++            .filter_map(|(weight, position)| {
++                let other = kin[position];
++                let bytes = match mapped.iter().find(|(path, _)| *path == other.path) {
++                    Some((_, bytes)) => *bytes,
++                    None => {
++                        let bytes = map_for_life(&other.path)?;
++                        mapped.push((&other.path, bytes));
++                        bytes
++                    }
++                };
++                log::info!(
++                    "{} fallback at {}: {} (face {})",
++                    face.script,
++                    weight.value(),
++                    other.path.display(),
++                    other.index
++                );
++                Some(WeightFace {
++                    weight,
++                    bytes,
++                    index: other.index,
++                })
++            })
++            .collect()
++    }
++
++    /// For medium, semibold and bold, the position in `others` of the
++    /// weight nearest it, ties going to the heavier, or nothing where
++    /// `regular` is as near.
++    pub(super) fn nearest(regular: f32, others: &[f32]) -> Vec<(Weight, usize)> {
++        [Weight::Medium, Weight::SemiBold, Weight::Bold]
++            .into_iter()
++            .filter_map(|weight| {
++                let distance = |value: f32| (value - weight.value()).abs();
++                // The regular face comes first, so it wins a tie with a face
++                // of its own weight.
++                std::iter::once((regular, None))
++                    .chain(
++                        others
++                            .iter()
++                            .enumerate()
++                            .map(|(position, value)| (*value, Some(position))),
++                    )
++                    .min_by(|(one, _), (other, _)| {
++                        distance(*one)
++                            .total_cmp(&distance(*other))
++                            .then(other.total_cmp(one))
++                    })
++                    .and_then(|(_, position)| position.map(|position| (weight, position)))
++            })
++            .collect()
++    }
++
+     /// `found` reordered by [`coverage_order`], given the scripts (by
+     /// position in [`SCRIPTS`]) each face was chosen for.
+     pub(super) fn in_coverage_order(found: Vec<Found>, serves: &[Vec<usize>]) -> Vec<Found> {
+@@ -510,12 +663,14 @@ mod scan {
+         order
+     }
+ 
+-    /// Probes every font file below `dir`, keeping the best face per script.
++    /// Probes every font file below `dir`, keeping the best face per script
++    /// and every face that draws one in `kin`.
+     fn probe_dir(
+         dir: &Path,
+         depth: usize,
+         han: &str,
+         best: &mut BTreeMap<&'static str, Candidate>,
++        kin: &mut Vec<Kin>,
+     ) {
+         if depth >= FONT_SCAN_DEPTH {
+             return;
+@@ -532,15 +687,27 @@ mod scan {
+             };
+             let path = entry.path();
+             if kind.is_dir() || (kind.is_symlink() && path.is_dir()) {
+-                probe_dir(&path, depth + 1, han, best);
++                probe_dir(&path, depth + 1, han, best, kin);
+             } else if is_font_file(&path) {
+-                probe_file(&path, han, best);
++                probe(&path, han, best, kin);
+             }
+         }
+     }
+ 
+-    /// Offers every face in one font file to every script.
++    /// [`probe`], for tests that look only at the faces chosen.
++    #[cfg(test)]
+     pub(super) fn probe_file(path: &Path, han: &str, best: &mut BTreeMap<&'static str, Candidate>) {
++        probe(path, han, best, &mut Vec::new());
++    }
++
++    /// Offers every face in one font file to every script, and keeps each
++    /// face that draws one in `kin`.
++    fn probe(
++        path: &Path,
++        han: &str,
++        best: &mut BTreeMap<&'static str, Candidate>,
++        kin: &mut Vec<Kin>,
++    ) {
+         let Some(data) = map(path) else {
+             return;
+         };
+@@ -558,13 +725,15 @@ mod scan {
+             // What `draws` asks, with the tables read once per face rather
+             // than once per script.
+             let (charmap, outlines) = (font.charmap(), font.outline_glyphs());
+-            for (script, probe, hint) in SCRIPTS {
++            let mut drawn = 0_u64;
++            for (position, (script, probe, hint)) in SCRIPTS.iter().enumerate() {
+                 if !charmap
+                     .map(*probe)
+                     .is_some_and(|glyph| outlines.get(glyph).is_some())
+                 {
+                     continue;
+                 }
++                drawn |= 1 << position;
+                 let score = face_score(&family, attributes.weight.value(), han, hint);
+                 let foreign = *script == "han" && {
+                     let code_pages = font.os2().ok().and_then(|os2| os2.ul_code_page_range_1());
+@@ -586,6 +755,17 @@ mod scan {
+                     );
+                 }
+             }
++            if drawn != 0 {
++                kin.push(Kin {
++                    family: super::family_key(&font),
++                    path: path.to_path_buf(),
++                    index,
++                    weight: attributes.weight.value(),
++                    stretch: attributes.stretch,
++                    variable: super::varies_in_weight(&font),
++                    scripts: drawn,
++                });
++            }
+         }
+     }
+ 
+@@ -745,6 +925,38 @@ mod scan {
+             );
+         }
+ 
++        #[test]
++        fn each_heavier_weight_takes_the_nearest_face_of_the_family() {
++            // IBM Plex Sans Hebrew: its light cuts, Text, and the heavier ones.
++            assert_eq!(
++                nearest(400.0, &[200.0, 300.0, 450.0, 500.0, 600.0, 700.0]),
++                [
++                    (Weight::Medium, 3),
++                    (Weight::SemiBold, 4),
++                    (Weight::Bold, 5)
++                ]
++            );
++            // Segoe UI: medium lies halfway to Semibold, and takes it.
++            assert_eq!(
++                nearest(400.0, &[300.0, 350.0, 600.0, 700.0, 900.0]),
++                [
++                    (Weight::Medium, 2),
++                    (Weight::SemiBold, 2),
++                    (Weight::Bold, 3)
++                ]
++            );
++            // Noto Sans Hebrew as Debian ships it: regular and bold.
++            assert_eq!(
++                nearest(400.0, &[700.0]),
++                [(Weight::SemiBold, 0), (Weight::Bold, 0)]
++            );
++            assert!(nearest(400.0, &[]).is_empty());
++            assert!(
++                nearest(400.0, &[400.0]).is_empty(),
++                "the regular face found again, through a link"
++            );
++        }
++
+         #[test]
+         fn locales_choose_a_pan_cjk_cut() {
+             assert_eq!(han_region("zh_cn.utf-8"), "sc");
+@@ -1361,6 +1573,7 @@ pub(crate) mod tests_support {
+             bytes: include_bytes!("../tests/fixtures/yi/YiTallLineGap.ttf"),
+             index: 0,
+             path: std::path::PathBuf::from("test.ttf"),
++            weights: Vec::new(),
+         })]))
+     }
+ 
+@@ -1381,12 +1594,14 @@ pub(crate) mod tests_support {
+                 bytes: include_bytes!("../tests/fixtures/bengali/BengaliUnshapedTest.ttf"),
+                 index: 0,
+                 path: std::path::PathBuf::from("unshaped.ttf"),
++                weights: Vec::new(),
+             },
+             Found {
+                 script: "bengali",
+                 bytes: include_bytes!("../tests/fixtures/bengali/BengaliTest.ttf"),
+                 index: 0,
+                 path: std::path::PathBuf::from("bengali.ttf"),
++                weights: Vec::new(),
+             },
+         ];
+         let found = if ordered {
+@@ -1414,6 +1629,7 @@ pub(crate) mod tests_support {
+             bytes: include_bytes!("../tests/fixtures/bengali/BengaliTest.ttf"),
+             index: 0,
+             path: std::path::PathBuf::from("bengali.ttf"),
++            weights: Vec::new(),
+         })]))
+     }
+ }
+@@ -1429,6 +1645,7 @@ mod tests {
+             bytes: include_bytes!("../tests/fixtures/yi/YiTest.ttf"),
+             index: 0,
+             path: "fixture.ttf".into(),
++            weights: Vec::new(),
+         };
+         assert!(already_draws(&[found], '\u{a248}'));
+         assert!(!already_draws(&[], '们'));
+@@ -1437,6 +1654,7 @@ mod tests {
+             bytes: b"invalid",
+             index: 0,
+             path: "bad.ttf".into(),
++            weights: Vec::new(),
+         };
+         assert!(!already_draws(&[invalid], '们'));
+     }
+@@ -1513,6 +1731,7 @@ mod tests {
+             bytes: include_bytes!("../tests/fixtures/yi/YiTest.ttf"),
+             index: 0,
+             path: std::path::PathBuf::from("test.ttf"),
++            weights: Vec::new(),
+         });
+         assert_eq!(fallback.name, "fallback-yi");
+         assert!((fallback.scale - 1.0).abs() < f32::EPSILON);
+diff --git a/crates/fastframe-fonts/src/system/macos.rs b/crates/fastframe-fonts/src/system/macos.rs
+index 187f3f8..be4a12b 100644
+--- a/crates/fastframe-fonts/src/system/macos.rs
++++ b/crates/fastframe-fonts/src/system/macos.rs
+@@ -77,6 +77,9 @@ pub(super) fn load() -> Vec<Found> {
+             bytes,
+             index,
+             path: path.clone(),
++            // CoreText answers with one face per script; a variable one
++            // draws every weight.
++            weights: Vec::new(),
+         });
+     }
+     log::debug!(
+@@ -127,6 +130,7 @@ fn load_han() -> Vec<Found> {
+                 bytes: map_for_life(path)?,
+                 index: *index,
+                 path: path.clone(),
++                weights: Vec::new(),
+             })
+         })
+         .collect()
+diff --git a/crates/fastframe-fonts/src/system/partial.rs b/crates/fastframe-fonts/src/system/partial.rs
+new file mode 100644
+index 0000000..d38f66b
+--- /dev/null
++++ b/crates/fastframe-fonts/src/system/partial.rs
+@@ -0,0 +1,383 @@
++//! Scripts the interface face maps only a few characters of.
++//!
++//! epaint draws each character with the first face in the family that maps
++//! it, and the interface face comes first. A face that maps a handful of
++//! letters of a script it does not draw then draws those few, in its own
++//! design and at the interface weight, while the rest of the word comes
++//! from the script's fallback. Segoe UI Variable maps נ and ת and no other
++//! Hebrew letter: every Hebrew word took those two from it, and a bold
++//! title showed two bold letters among regular ones.
++//!
++//! Such a face is drawn from a copy whose character map leaves those
++//! characters to the fallbacks. Only the character map changes; outlines,
++//! metrics, variations and shaping stay the face's own.
++
++use std::sync::Mutex;
++
++use icu_properties::CodePointMapData;
++use icu_properties::props::Script;
++use skrifa::MetadataProvider as _;
++use skrifa::raw::types::Tag;
++
++use super::{Fallback, SCRIPTS, draws, faces};
++
++/// The face at `index` of `bytes` as it should be drawn ahead of
++/// `fallbacks`: `None` when it can be drawn as it is, else a copy (a single
++/// face, index 0) whose character map leaves to them the characters of
++/// every script whose probe in [`SCRIPTS`] it does not draw. A character
++/// none of `fallbacks` draws stays the face's.
++///
++/// Made once per face and set of fallbacks, and kept for the life of the
++/// process, as the faces' files are.
++pub(crate) fn without_partial_scripts(
++    bytes: &'static [u8],
++    index: u32,
++    fallbacks: &'static [Fallback],
++) -> Option<&'static [u8]> {
++    /// The face (its file's address and length, and its index) and the
++    /// fallbacks (their address and count).
++    type Key = (usize, usize, u32, usize, usize);
++    /// A face's copy, or `None` where it is drawn as it is.
++    type Made = (Key, Option<&'static [u8]>);
++    static COPIES: Mutex<Vec<Made>> = Mutex::new(Vec::new());
++    if fallbacks.is_empty() {
++        return None;
++    }
++    let key = (
++        bytes.as_ptr() as usize,
++        bytes.len(),
++        index,
++        fallbacks.as_ptr() as usize,
++        fallbacks.len(),
++    );
++    let mut copies = COPIES
++        .lock()
++        .unwrap_or_else(std::sync::PoisonError::into_inner);
++    if let Some((_, copy)) = copies.iter().find(|(known, _)| *known == key) {
++        return *copy;
++    }
++    let copy = without(bytes, index, fallbacks).map(|copy| &*Box::leak(copy.into_boxed_slice()));
++    copies.push((key, copy));
++    copy
++}
++
++/// [`without_partial_scripts`], made each time.
++fn without(bytes: &[u8], index: u32, fallbacks: &[Fallback]) -> Option<Vec<u8>> {
++    let (_, font) = faces(bytes).into_iter().find(|(each, _)| *each == index)?;
++    let scripts = CodePointMapData::<Script>::new();
++    let partial = partial_scripts(&font, |character| scripts.get(character));
++    if partial.is_empty() {
++        return None;
++    }
++    let fallbacks: Vec<skrifa::FontRef<'_>> = fallbacks
++        .iter()
++        .filter_map(|fallback| skrifa::FontRef::from_index(fallback.bytes, fallback.index).ok())
++        .collect();
++    let mut kept: Vec<(u32, u32)> = Vec::new();
++    let mut left = 0_usize;
++    for (code, glyph) in font.charmap().mappings() {
++        let handed = char::from_u32(code).is_some_and(|character| {
++            partial
++                .iter()
++                .any(|(script, _)| *script == scripts.get(character))
++                && fallbacks.iter().any(|fallback| draws(fallback, character))
++        });
++        if handed {
++            left += 1;
++        } else {
++            kept.push((code, glyph.to_u32()));
++        }
++    }
++    if left == 0 {
++        return None;
++    }
++    let names: Vec<&str> = partial.iter().map(|(_, name)| *name).collect();
++    log::info!(
++        "the interface face maps {left} characters of {} without drawing the script; its fallback draws them",
++        names.join(", ")
++    );
++    let cmap = character_map(&kept, variation_sequences(&font));
++    Some(with_table(&font, Tag::new(b"cmap"), &cmap))
++}
++
++/// The scripts whose probe in [`SCRIPTS`] `font` does not draw, with the
++/// first entry's name, by the Unicode script each probe belongs to. A
++/// script any of whose probes it draws is drawn: a Japanese face draws 中
++/// and not 们, and its Han stays its own. Probes outside any one script
++/// (the symbol entries) are left out.
++fn partial_scripts(
++    font: &skrifa::FontRef<'_>,
++    script_of: impl Fn(char) -> Script,
++) -> Vec<(Script, &'static str)> {
++    let mut drawn: Vec<Script> = Vec::new();
++    let mut missing: Vec<(Script, &'static str)> = Vec::new();
++    for (name, probe, _) in SCRIPTS {
++        let script = script_of(*probe);
++        if [Script::Common, Script::Inherited, Script::Unknown].contains(&script) {
++            continue;
++        }
++        if draws(font, *probe) {
++            drawn.push(script);
++        } else if !missing.iter().any(|(each, _)| *each == script) {
++            missing.push((script, name));
++        }
++    }
++    missing.retain(|(script, _)| !drawn.contains(script));
++    missing
++}
++
++/// The face's Unicode variation sequences subtable (format 14), as it is:
++/// its offsets count from its own start.
++fn variation_sequences<'a>(font: &skrifa::FontRef<'a>) -> Option<&'a [u8]> {
++    let cmap = font.table_data(Tag::new(b"cmap"))?.as_bytes();
++    let count = be16(cmap, 2)?;
++    (0..usize::from(count)).find_map(|record| {
++        let at = 4 + record * 8;
++        if (be16(cmap, at)?, be16(cmap, at + 2)?) != (0, 5) {
++            return None;
++        }
++        let subtable = cmap.get(usize::try_from(be32(cmap, at + 4)?).ok()?..)?;
++        if be16(subtable, 0)? != 14 {
++            return None;
++        }
++        subtable.get(..usize::try_from(be32(subtable, 2)?).ok()?)
++    })
++}
++
++/// A character map of `mappings` (code point and glyph, in code point
++/// order): one format 12 subtable, which skrifa and so epaint prefer, for
++/// the Unicode and Windows platforms, and `variations` as they were.
++fn character_map(mappings: &[(u32, u32)], variations: Option<&[u8]>) -> Vec<u8> {
++    // Runs of consecutive characters drawn by consecutive glyphs.
++    let mut groups: Vec<(u32, u32, u32)> = Vec::new();
++    for &(code, glyph) in mappings {
++        match groups.last_mut() {
++            Some((start, end, first))
++                if code == *end + 1 && glyph == first.wrapping_add(code - *start) =>
++            {
++                *end = code;
++            }
++            _ => groups.push((code, code, glyph)),
++        }
++    }
++    let records: u16 = if variations.is_some() { 3 } else { 2 };
++    let full_at = 4 + 8 * u32::from(records);
++    let full_length = 16 + 12 * groups.len() as u32;
++    let mut table = Vec::new();
++    table.extend(0_u16.to_be_bytes());
++    table.extend(records.to_be_bytes());
++    let mut record = |platform: u16, encoding: u16, offset: u32| {
++        table.extend(platform.to_be_bytes());
++        table.extend(encoding.to_be_bytes());
++        table.extend(offset.to_be_bytes());
++    };
++    // Unicode full repertoire, variation sequences, Windows UCS-4: in the
++    // order the format asks for.
++    record(0, 4, full_at);
++    if variations.is_some() {
++        record(0, 5, full_at + full_length);
++    }
++    record(3, 10, full_at);
++    table.extend(12_u16.to_be_bytes());
++    table.extend(0_u16.to_be_bytes());
++    table.extend(full_length.to_be_bytes());
++    table.extend(0_u32.to_be_bytes());
++    table.extend((groups.len() as u32).to_be_bytes());
++    for (start, end, glyph) in groups {
++        table.extend(start.to_be_bytes());
++        table.extend(end.to_be_bytes());
++        table.extend(glyph.to_be_bytes());
++    }
++    if let Some(variations) = variations {
++        table.extend(variations);
++    }
++    table
++}
++
++/// `font` as a font file of its own, with `data` as its table `tag`.
++fn with_table(font: &skrifa::FontRef<'_>, tag: Tag, data: &[u8]) -> Vec<u8> {
++    let mut tables: Vec<(Tag, &[u8])> = font
++        .table_directory
++        .table_records()
++        .iter()
++        .filter_map(|record| {
++            let each = record.tag();
++            if each == tag {
++                Some((each, data))
++            } else {
++                font.table_data(each).map(|table| (each, table.as_bytes()))
++            }
++        })
++        .collect();
++    tables.sort_by_key(|(each, _)| *each);
++    let count = tables.len() as u16;
++    let selector = count.checked_ilog2().unwrap_or(0) as u16;
++    let range = 16 * (1_u16 << selector);
++    let mut file = Vec::new();
++    file.extend(font.table_directory.sfnt_version().to_be_bytes());
++    file.extend(count.to_be_bytes());
++    file.extend(range.to_be_bytes());
++    file.extend(selector.to_be_bytes());
++    file.extend((16 * count - range).to_be_bytes());
++    let mut offset = 12 + 16 * tables.len() as u32;
++    for (each, table) in &tables {
++        file.extend(each.to_be_bytes());
++        file.extend(checksum(table).to_be_bytes());
++        file.extend(offset.to_be_bytes());
++        file.extend((table.len() as u32).to_be_bytes());
++        offset += table.len().next_multiple_of(4) as u32;
++    }
++    for (_, table) in &tables {
++        file.extend(*table);
++        file.resize(file.len().next_multiple_of(4), 0);
++    }
++    file
++}
++
++/// A table's checksum: the sum of its big-endian words, the last padded.
++fn checksum(table: &[u8]) -> u32 {
++    table.chunks(4).fold(0_u32, |sum, chunk| {
++        let mut word = [0_u8; 4];
++        word[..chunk.len()].copy_from_slice(chunk);
++        sum.wrapping_add(u32::from_be_bytes(word))
++    })
++}
++
++fn be16(bytes: &[u8], at: usize) -> Option<u16> {
++    Some(u16::from_be_bytes(bytes.get(at..at + 2)?.try_into().ok()?))
++}
++
++fn be32(bytes: &[u8], at: usize) -> Option<u32> {
++    Some(u32::from_be_bytes(bytes.get(at..at + 4)?.try_into().ok()?))
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    const INTER: &[u8] = include_bytes!("../../fonts/InterVariable.ttf");
++    const YI: &[u8] = include_bytes!("../../tests/fixtures/yi/YiTest.ttf");
++
++    /// `bytes` with `extra` characters mapped too, each drawn as the glyph
++    /// of `like`: a face that maps characters it was not made for.
++    fn mapping_too(bytes: &[u8], extra: &[char], like: char) -> &'static [u8] {
++        let font = skrifa::FontRef::new(bytes).expect("a face");
++        let glyph = font.charmap().map(like).expect("the model").to_u32();
++        let mut mappings: Vec<(u32, u32)> = font
++            .charmap()
++            .mappings()
++            .map(|(code, glyph)| (code, glyph.to_u32()))
++            .collect();
++        mappings.extend(extra.iter().map(|character| (u32::from(*character), glyph)));
++        mappings.sort_unstable();
++        mappings.dedup_by_key(|(code, _)| *code);
++        let cmap = character_map(&mappings, variation_sequences(&font));
++        Box::leak(with_table(&font, Tag::new(b"cmap"), &cmap).into_boxed_slice())
++    }
++
++    fn hebrew() -> Vec<char> {
++        ('\u{05d0}'..='\u{05ea}').collect()
++    }
++
++    /// A Hebrew fallback: the Yi test face mapping every Hebrew letter.
++    fn hebrew_fallback() -> &'static [Fallback] {
++        fallback(mapping_too(YI, &hebrew(), '\u{a248}'))
++    }
++
++    fn fallback(bytes: &'static [u8]) -> &'static [Fallback] {
++        Box::leak(Box::new([Fallback {
++            name: "fallback-hebrew".into(),
++            bytes,
++            index: 0,
++            scale: 1.0,
++            weights: Vec::new(),
++        }]))
++    }
++
++    fn maps(bytes: &[u8], character: char) -> bool {
++        skrifa::FontRef::new(bytes)
++            .expect("a face")
++            .charmap()
++            .map(character)
++            .is_some()
++    }
++
++    /// Segoe UI Variable in miniature: נ and ת, and no other letter.
++    #[test]
++    fn letters_of_a_script_the_face_does_not_draw_go_to_its_fallback() {
++        let interface = mapping_too(INTER, &['\u{05e0}', '\u{05ea}'], 'o');
++        let copy = without(interface, 0, hebrew_fallback()).expect("a copy");
++        assert!(!maps(&copy, '\u{05e0}') && !maps(&copy, '\u{05ea}'));
++        let (before, after) = (
++            skrifa::FontRef::new(interface).expect("the face"),
++            skrifa::FontRef::new(&copy).expect("the copy"),
++        );
++        let mappings = |font: &skrifa::FontRef<'_>| -> Vec<(u32, u32)> {
++            font.charmap()
++                .mappings()
++                .map(|(code, glyph)| (code, glyph.to_u32()))
++                .collect()
++        };
++        let mut expected = mappings(&before);
++        expected.retain(|(code, _)| ![0x05e0, 0x05ea].contains(code));
++        assert_eq!(mappings(&after), expected, "every other character stays");
++        for tag in before
++            .table_directory
++            .table_records()
++            .iter()
++            .map(|record| record.tag())
++        {
++            if tag != Tag::new(b"cmap") {
++                assert_eq!(
++                    after.table_data(tag).map(|data| data.as_bytes()),
++                    before.table_data(tag).map(|data| data.as_bytes()),
++                    "{tag}"
++                );
++            }
++        }
++        assert!(draws(&after, 'A'));
++        assert!(varies(&after), "the copy still varies in weight");
++    }
++
++    fn varies(font: &skrifa::FontRef<'_>) -> bool {
++        super::super::varies_in_weight(font)
++    }
++
++    #[test]
++    fn a_face_is_drawn_as_it_is_when_nothing_is_handed_over() {
++        let interface = mapping_too(INTER, &['\u{05e0}', '\u{05ea}'], 'o');
++        let yi = fallback(YI);
++        assert_eq!(without(interface, 0, yi), None, "no fallback draws Hebrew");
++        assert_eq!(without(INTER, 0, hebrew_fallback()), None, "no Hebrew");
++        let whole = mapping_too(INTER, &hebrew(), 'o');
++        assert_eq!(
++            without(whole, 0, hebrew_fallback()),
++            None,
++            "a face that draws Hebrew keeps it"
++        );
++        assert_eq!(without_partial_scripts(interface, 0, &[]), None);
++    }
++
++    /// A Japanese face draws 中 and lacks 们, the probe that adds a Chinese
++    /// face behind it: its Han is its own.
++    #[test]
++    fn a_script_drawn_under_one_probe_is_drawn() {
++        let interface = mapping_too(INTER, &['\u{4e2d}', '\u{4e00}'], 'o');
++        let chinese = fallback(mapping_too(YI, &['\u{4eec}', '\u{4e00}'], '\u{a248}'));
++        assert_eq!(without(interface, 0, chinese), None);
++    }
++
++    #[test]
++    fn the_copy_is_made_once() {
++        let interface = mapping_too(INTER, &['\u{05e0}'], 'o');
++        let fallbacks = hebrew_fallback();
++        let once = without_partial_scripts(interface, 0, fallbacks).expect("a copy");
++        let again = without_partial_scripts(interface, 0, fallbacks).expect("a copy");
++        assert!(std::ptr::eq(once, again));
++    }
++
++    #[test]
++    fn a_table_checksum_pads_the_last_word() {
++        assert_eq!(checksum(&[0, 0, 0, 1, 2]), 1 + (2 << 24));
++    }
++}
