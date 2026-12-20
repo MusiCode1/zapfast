@@ -2,7 +2,7 @@ name: Build the Hebrew edition
 
 # Upstream main with the pull requests in compose/prs.txt merged over it
 # and the patches in compose/ applied (compose/compose.sh), built for Linux
-# and Windows and published as a release. Runs every six hours and builds only when upstream main, one of
+# (also as a Flatpak) and Windows and published as a release. Runs every six hours and builds only when upstream main, one of
 # the pull requests, or this branch changed since the last release.
 on:
   schedule:
@@ -185,8 +185,41 @@ jobs:
           name: windows
           path: ZapFast-Hebrew-Windows-x64.zip
 
+  # The Linux build packaged as a Flatpak under its own id, so it installs
+  # beside the official rocks.zapfast.ZapFast with its own data
+  # (compose/flatpak). Upstream's release workflow packages its build the
+  # same way.
+  flatpak:
+    needs: [compose, linux]
+    if: needs.compose.outputs.build == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    container:
+      image: ghcr.io/flathub-infra/flatpak-github-actions:freedesktop-25.08
+      options: --privileged
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: linux
+      - name: Unpack the Linux build
+        run: |
+          tar xzf zapfast-he-linux-x86_64.tar.gz -C compose/flatpak
+          mv compose/flatpak/zapfast-he-linux-x86_64 compose/flatpak/built
+      - uses: flatpak/flatpak-github-actions/flatpak-builder@v6
+        with:
+          manifest-path: compose/flatpak/io.github.musicode1.ZapFastHebrew.yml
+          bundle: ZapFast-Hebrew-x86_64.flatpak
+          cache: false
+          upload-artifact: false
+      - uses: actions/upload-artifact@v7
+        with:
+          name: flatpak
+          path: ZapFast-Hebrew-x86_64.flatpak
+          if-no-files-found: error
+
   release:
-    needs: [compose, test, linux, windows]
+    needs: [compose, test, linux, windows, flatpak]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -202,7 +235,8 @@ jobs:
         run: |
           gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
             --title "ZapFast בעברית ($TAG)" --notes-file release-notes.md --latest \
-            ZapFast-Hebrew-Windows-x64.zip zapfast-he-linux-x86_64.tar.gz zapfast-he-source.tar.gz
+            ZapFast-Hebrew-Windows-x64.zip zapfast-he-linux-x86_64.tar.gz ZapFast-Hebrew-x86_64.flatpak \
+            zapfast-he-source.tar.gz
       - name: Keep the five newest releases
         run: |
           gh release list --repo "$GITHUB_REPOSITORY" --limit 100 --json tagName,createdAt \

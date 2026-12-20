@@ -1,0 +1,37 @@
+# The Hebrew edition's Flatpak: the binary the linux job built, packaged
+# into the same sandbox as upstream's packaging/flatpak/
+# rocks.zapfast.ZapFast.bundle.yml, under its own id, so it installs beside
+# the official Flatpak with its own data. The workflow unpacks the Linux
+# tarball into built/ beside this file first.
+id: io.github.musicode1.ZapFastHebrew
+runtime: org.freedesktop.Platform
+runtime-version: '26.08'
+sdk: org.freedesktop.Sdk
+command: zapfast
+finish-args:
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --share=ipc
+  - --device=all
+  - --socket=pulseaudio
+  - --share=network
+  # Archive encryption key.
+  - --talk-name=org.freedesktop.secrets
+  - --talk-name=org.kde.StatusNotifierWatcher
+  # Desktop notifications, which Fastframe sends straight to the server.
+  - --talk-name=org.freedesktop.Notifications
+  - --persist=.local/state
+modules:
+  - name: zapfast
+    buildsystem: simple
+    build-commands:
+      - install -Dm755 zapfast /app/bin/zapfast
+      - install -Dm644 io.github.musicode1.ZapFastHebrew.desktop /app/share/applications/io.github.musicode1.ZapFastHebrew.desktop
+      - install -Dm644 zapfast.svg /app/share/icons/hicolor/scalable/apps/io.github.musicode1.ZapFastHebrew.svg
+      - install -Dm644 LICENSE /app/share/licenses/zapfast/LICENSE
+      - install -Dm644 THIRD-PARTY-NOTICES.md /app/share/licenses/zapfast/THIRD-PARTY-NOTICES.md
+    sources:
+      - type: dir
+        path: built
+      - type: file
+        path: io.github.musicode1.ZapFastHebrew.desktop
