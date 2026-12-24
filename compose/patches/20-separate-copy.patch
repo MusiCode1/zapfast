@@ -1,8 +1,8 @@
 diff --git a/src/single_instance.rs b/src/single_instance.rs
-index 2f3e82f..dab9195 100644
+index 501888a..3f92be9 100644
 --- a/src/single_instance.rs
 +++ b/src/single_instance.rs
-@@ -30,6 +30,11 @@ const LEGACY_REQUEST_LIMIT: usize = 256;
+@@ -32,6 +32,11 @@ const LEGACY_REQUEST_LIMIT: usize = 256;
  const REQUEST_TIME: Duration = Duration::from_secs(1);
  /// Time to wait for an older copy's reply.
  const REPLY_TIME: Duration = Duration::from_secs(5);
@@ -14,21 +14,21 @@ index 2f3e82f..dab9195 100644
  
  pub enum Outcome {
      /// This process owns the instance guard.
-@@ -114,14 +119,18 @@ pub fn acquire(dir: &Path, waker: &crate::backend::Waker, verb: &str) -> Outcome
-     // asked of one surfaces its window rather than running a second ZapFast
+@@ -117,14 +122,18 @@ pub fn acquire(dir: &Path, waker: &crate::backend::Waker, verb: &str) -> Outcome
      // beside it.
      let legacy = legacy_verb(verb);
--    if legacy_instance_answers(legacy) {
-+    if SHARES_LEGACY_PORT && legacy_instance_answers(legacy) {
+     let user = user_of(dir);
+-    if legacy_instance_answers(legacy, user.as_deref()) {
++    if SHARES_LEGACY_PORT && legacy_instance_answers(legacy, user.as_deref()) {
          return if legacy == verb {
              Outcome::Surfaced
          } else {
              Outcome::Outdated
          };
      }
--    let legacy = listen_legacy(Arc::clone(&commands), waker.clone()).err();
+-    let legacy = listen_legacy(Arc::clone(&commands), waker.clone(), user).err();
 +    let legacy = if SHARES_LEGACY_PORT {
-+        listen_legacy(Arc::clone(&commands), waker.clone()).err()
++        listen_legacy(Arc::clone(&commands), waker.clone(), user).err()
 +    } else {
 +        None
 +    };

@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
 # Builds the Hebrew edition's source tree in a clone of crmne/zapfast:
-# upstream main, then each open pull request in prs.txt merged in order,
-# then the patches in patches/, then fastframe-fonts with the patches in
-# fastframe/. Conflicts between the pull requests are resolved from
-# rr-cache/ (git rerere); a conflict it does not know stops the run, so the
-# edition never builds from a half-merged tree.
+# upstream main, then each pull request in prs.txt that main does not have
+# yet merged in order, then the patches in patches/, then fastframe-fonts with
+# the patches in fastframe/. Conflicts, between the pull requests or with
+# main, are resolved from rr-cache/ (git rerere); a conflict it does not know
+# stops the run, so the edition never builds from a half-merged tree. Where
+# the merged code clashes without a conflict, such as one function added by
+# both sides, a patch in patches/ fixes it.
 #
 # Usage: compose.sh <clone of crmne/zapfast on main> <notes file to write>
 # Needs gh, signed in or with GH_TOKEN, to read the pull requests' state,
@@ -32,15 +34,35 @@ cp -R "$here/rr-cache/." "$rr/"
   echo
 } > "$notes"
 
+# crmne often takes a pull request in by hand: its changes land on main as a
+# commit of his own titled "... (#N)", or "(#N, #M)", and the request stays
+# open, or is closed unmerged, hours later. Merging it again would conflict
+# with what main has, or add it twice. The commit naming #N, if any.
+main=$(git rev-parse HEAD)
+landed_as() {
+  local re='\((#[0-9]+, )*#'"$1"'(, #[0-9]+)*\)$' found
+  found=$(git log --format=%s "$main" | grep -E -- "$re" || true)
+  echo "${found%%$'\n'*}"
+}
+
+landed=()
 while read -r pr _; do
   [[ -z $pr || $pr == \#* ]] && continue
   read -r state merged title < <(gh api "repos/$upstream/pulls/$pr" \
     --jq '[.state, (.merged_at != null), .title] | @tsv')
-  if [[ $state != open ]]; then
-    # Closed, or merged (often squashed): its changes are in main or gone.
-    echo "::warning::#$pr is $state (merged: $merged); left out"
-    echo "- #$pr $title: closed (merged: $merged), not merged here" >> "$notes"
+  commit=$(landed_as "$pr")
+  if [[ $merged == true || -n $commit ]]; then
+    how=${commit:+as \"$commit\"}
+    echo "::warning::#$pr is in main ${how:-by a merge}; left out"
+    echo "- #$pr $title: in \`main\` ${how:-by a merge}, not merged here" >> "$notes"
+    landed+=("#$pr")
     continue
+  fi
+  if [[ $state != open ]]; then
+    # Neither merged nor named by a commit on main: its changes would be
+    # missing from the edition without a word.
+    echo "::error::#$pr was closed unmerged, and no commit on main names it; take it out of compose/prs.txt or put its replacement there"
+    exit 1
   fi
   git fetch --quiet origin "pull/$pr/head:refs/he/pr-$pr"
   head=$(git rev-parse --short=10 "refs/he/pr-$pr")
@@ -49,6 +71,9 @@ while read -r pr _; do
     if [[ -n $left ]]; then
       echo "::error::#$pr conflicts in a way rr-cache does not resolve:"
       echo "$left"
+      if ((${#landed[@]})); then
+        echo "In main already: ${landed[*]}. A pull request built on one of them still carries its commits."
+      fi
       exit 1
     fi
     git commit --quiet --no-edit
