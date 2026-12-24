@@ -1,6 +1,6 @@
 # ZapFast בעברית
 
-בנייה לא רשמית של [ZapFast](https://github.com/crmne/zapfast) עם ממשק בעברית ותמיכה בכתיבה מימין לשמאל, עד שהשינויים ייכנסו לגרסה הרשמית.
+בנייה לא רשמית של [ZapFast](https://github.com/crmne/zapfast) מ־`main` העדכני. העברית והתמיכה בכתיבה מימין לשמאל כבר נמצאות ב־`main` של הפרויקט, והבנייה הזאת נחוצה עד שהן ייצאו בגרסה רשמית.
 
 **להורדה:** [הגרסה האחרונה](https://github.com/MusiCode1/zapfast/releases/latest), ל־Windows ול־Linux.
 
@@ -8,9 +8,9 @@
 
 הענף הזה מכיל רק את מה שצריך לבנייה. הקוד עצמו נלקח מהפרויקט המקורי.
 
-- [`compose/prs.txt`](compose/prs.txt): ה־PRs שממוזגים מעל `main` של הפרויקט: [#1403](https://github.com/crmne/zapfast/pull/1403), [#1404](https://github.com/crmne/zapfast/pull/1404) ו־[#1405](https://github.com/crmne/zapfast/pull/1405) לכיווניות, ו־[#1499](https://github.com/crmne/zapfast/pull/1499) לתרגום.
+- [`compose/prs.txt`](compose/prs.txt): ה־PRs שממוזגים מעל `main` של הפרויקט. כרגע רק [#1674](https://github.com/crmne/zapfast/pull/1674), שמשלים את התרגום. ‏#1403, ‏#1404, ‏#1405 ו־#1499 כבר ב־`main`.
 - [`compose/compose.sh`](compose/compose.sh): ממזג אותם לפי הסדר. הוא מדלג על PR שכבר נמצא ב־`main`: PR שמוזג, או PR שקומיט ב־`main` נושא את המספר שלו בסוף הכותרת, כמו "(#788)". כך המתחזק מכניס PRs, ולעיתים משאיר אותם פתוחים. PR שנסגר בלי מיזוג ובלי קומיט כזה עוצר את הבנייה, כדי שהשינויים שלו לא ייעלמו בשקט. ההתנגשויות הידועות, בין ה־PRs ומול `main`, נפתרות מ־`compose/rr-cache` באמצעות `git rerere`. התנגשות חדשה עוצרת את הבנייה.
-- [`compose/patches`](compose/patches): ארבעה שינויים מקומיים. הראשון מאחד את `sender_prefix`, ש־`main` ו־#1405 הוסיפו כל אחד בנפרד: המיזוג עובר בלי התנגשות, אבל בלי האיחוד הקוד לא מתקמפל. השני מגדיר את העברית כשפה מימין לשמאל לצד הערבית. השלישי מאפשר לבנייה ל־Linux לרוץ לצד ה־Flatpak הרשמי. הרביעי מסדר את הצעדים הממוספרים במסך הקישור מימין לשמאל. ‏#1405 לא הפך אותם.
+- [`compose/patches`](compose/patches): שינוי מקומי אחד, שמאפשר לבנייה ל־Linux לרוץ לצד ה־Flatpak הרשמי.
 - [`compose/fastframe`](compose/fastframe): שינוי ב־`fastframe-fonts`, ספריית הגופנים של הפרויקט. הבנייה לוקחת אותה באותה גרסה שהפרויקט מצמיד, מחילה את השינוי ומשתמשת בה במקום המקורית. השינוי מצייר עברית מודגשת במשקל הנכון. ב־Windows הוא גם מונע מ־Segoe UI Variable לצייר את נ ואת ת בגופן אחר משאר האותיות.
 - [`compose/flatpak`](compose/flatpak): אורז את הבנייה ל־Linux כ־Flatpak, במזהה `io.github.musicode1.ZapFastHebrew`. כך היא מותקנת לצד ה־Flatpak הרשמי, עם נתונים משלה.
 - [`.github/workflows/build.yml`](.github/workflows/build.yml): רץ כל שש שעות. הוא בונה רק כשמשהו השתנה מאז ה־Release האחרון: `main`, אחד ה־PRs או הענף הזה. הוא מריץ את הבדיקות של הפרויקט, בונה ל־Linux (גם כ־Flatpak) ול־Windows ומפרסם Release, ושומר רק את חמשת ה־Releases האחרונים.
