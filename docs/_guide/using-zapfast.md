@@ -360,8 +360,11 @@ them.
 Videos go as playable video messages only when they are MP4. WhatsApp does
 not deliver a video message in another format, and ZapFast does not convert
 videos, so a QuickTime `.mov`, WebM, MKV, or AVI file goes as a document
-instead and arrives as the original file. Audio works the same way: MP3, M4A,
-AAC, AMR, and OGG go as audio messages, other formats as documents.
+instead and arrives as the original file. Many recorders write an MP4's index
+at its end, which phones refuse to play, so ZapFast moves the index to the
+front as it sends the video, without changing its picture or sound.
+Audio works the same way as video: MP3, M4A, AAC, AMR, and OGG go as audio
+messages, other formats as documents.
 
 Staged attachments stay with their chat, along with their caption and reply,
 when you switch chats or accounts, and come back when you return. Unlike text
@@ -386,7 +389,8 @@ tools along the top: **Crop**, **Pen**, **Highlighter**, **Arrow**,
 picked, so a drag across the picture draws a line. The pen, highlighter, arrow
 and rectangle draw in one of seven colours and three thicknesses, picked under
 the picture. Until ZapFast quits, the editor opens with the tool, colour and
-thickness you used last.
+thickness you used last. Over the picture, the mouse pointer takes the shape of
+the tool, in the colour it draws in.
 
 **Pixelate** turns the region you drag over into coarse blocks, to hide a name
 or a number. The blocks show in the colours the sent picture will have; a large
@@ -1002,9 +1006,10 @@ Under the **Favorites** chip, the list keeps the phone's order and stays in plac
 While you scroll through a conversation, the day of the first message on screen
 stays at the top of the transcript, and fades away a moment after you stop.
 
-A shared contact message shows the name from its vCard. When the card names a
-WhatsApp account, **Chat** opens a private conversation with it and, if the
-person is not already in ZapFast's contacts, **Add** saves them, adding them to
+A shared contact message shows the name from its vCard and, when the card names
+a WhatsApp account, the person's profile picture. **Message** then opens a
+private conversation with them and, if they are not already in ZapFast's
+contacts, **Add contact** saves them, adding them to
 your phone's contacts if you chose that for the last contact you added. Under the
 name the card shows the WhatsApp number those buttons use, which is the one
 WhatsApp attached to the card even where the card writes another; a card with
