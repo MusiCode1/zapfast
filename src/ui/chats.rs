@@ -2835,6 +2835,7 @@ fn compact_badge_center(avatar: Rect) -> egui::Pos2 {
 }
 
 fn context_menu(app: &mut App, ui: &mut fastframe_ui::MenuUi<'_>, chat: &Chat) {
+    crate::app::windows::chat_menu(app, ui, chat);
     let locale = app.locale;
     if chat.looks_unread()
         && super::menu::item(

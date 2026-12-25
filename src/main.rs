@@ -861,6 +861,7 @@ impl eframe::App for Shell {
 
     /// Saves essential state before the window closes.
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        zapfast::app::windows::close_all(&mut self.app);
         self.app.save_state();
     }
 }
@@ -877,6 +878,7 @@ impl Shell {
         }
         app.background_frame(ctx);
         app.window_logic(ctx);
+        zapfast::app::windows::logic(ctx);
         #[cfg(all(unix, not(target_os = "macos")))]
         self.links.drive(ctx, frame);
         #[cfg(target_os = "windows")]
@@ -928,6 +930,7 @@ impl Shell {
             egui::Popup::open_id(ui.ctx(), popup);
         }
         app.frame_ui(ui);
+        zapfast::app::windows::ui(app, ui);
         #[cfg(target_os = "macos")]
         app.match_window_transparency(ui.ctx(), self.transparent);
         let startups: Vec<_> = app

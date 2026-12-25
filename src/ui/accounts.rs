@@ -165,6 +165,7 @@ fn menu(app: &mut App, button: &egui::Response) {
                     None => {}
                 }
             }
+            crate::app::windows::account_menu(app, ui);
             widgets::menu_separator(ui, &palette);
             if widgets::menu_item(
                 ui,

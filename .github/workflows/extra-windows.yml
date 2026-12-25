@@ -1,0 +1,76 @@
+# Checks the extra-windows branch before it becomes a patch of the Hebrew
+# edition. Not part of the patch: compose/patches takes src/ only.
+name: Extra windows
+
+on:
+  push:
+    branches: [feature/extra-windows]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: extra-windows-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  fmt:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+      # The diff, as an artifact too, so a branch written without a local
+      # toolchain can take it as it is.
+      - run: |
+          cargo fmt --all
+          git diff > fmt.patch
+          cat fmt.patch
+          test ! -s fmt.patch
+      - if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: fmt-patch
+          path: fmt.patch
+
+  clippy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - name: GUI build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libxkbcommon-dev libwayland-dev libgl1-mesa-dev libasound2-dev libpipewire-0.3-dev clang libclang-dev cmake perl
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: extra-windows-clippy
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo clippy --locked --all-targets --all-features -- -D warnings
+
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - name: GUI build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libxkbcommon-dev libwayland-dev libgl1-mesa-dev libasound2-dev libpipewire-0.3-dev clang libclang-dev cmake perl
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: extra-windows-test
+      - run: cargo test --locked --lib app::windows
