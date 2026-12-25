@@ -439,10 +439,7 @@ mod tests {
             result: Err(crate::group_admin::Failure::Offline),
         };
         assert!(!shares(&view(&app, &account, None), &link));
-        app.info_invite = Some((
-            "group".to_owned(),
-            crate::group_admin::LinkState::Loading,
-        ));
+        app.info_invite = Some(("group".to_owned(), crate::group_admin::LinkState::Loading));
         assert!(shares(&view(&app, &account, None), &link));
         assert!(!wants(&view(&app, &account, None), &link));
         assert!(matches!(
