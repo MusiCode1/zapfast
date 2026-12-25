@@ -2,7 +2,8 @@ name: Build the Hebrew edition
 
 # Upstream main with the pull requests in compose/prs.txt merged over it
 # and the patches in compose/ applied (compose/compose.sh), built for Linux
-# (also as a Flatpak) and Windows and published as a release. Runs every six hours and builds only when upstream main, one of
+# (also as a Flatpak and an AppImage), Windows and macOS and published as a
+# release. Runs every six hours and builds only when upstream main, one of
 # the pull requests, or this branch changed since the last release.
 on:
   schedule:
@@ -218,8 +219,159 @@ jobs:
           path: ZapFast-Hebrew-x86_64.flatpak
           if-no-files-found: error
 
+  # The Linux build as an AppImage, which carries no libraries of its own, as
+  # upstream's does not. It keeps the Linux build's data folders, and its
+  # update information points at this repository's releases, so AppImage
+  # updaters fetch the next Hebrew build. ZapFast itself offers only a newer
+  # upstream release, which is built from main and so has Hebrew too.
+  appimage:
+    needs: [compose, linux]
+    if: needs.compose.outputs.build == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      UPDATE_INFORMATION: gh-releases-zsync|${{ github.repository_owner }}|zapfast|latest|ZapFast-Hebrew-x86_64.AppImage.zsync
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: compose/flatpak
+      - uses: actions/download-artifact@v8
+        with:
+          name: linux
+      # zsync writes the .zsync file next to the AppImage; the runtime
+      # libraries are for running it below, as on a desktop.
+      - name: Tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends zsync desktop-file-utils \
+            libasound2t64 libpipewire-0.3-0t64
+          curl -fsSLo appimagetool https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage
+          curl -fsSLo runtime https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-x86_64
+          sha256sum -c - <<'EOF'
+          ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0  appimagetool
+          2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d  runtime
+          EOF
+          chmod +x appimagetool
+      # The Flatpak's desktop entry, with the window class the program uses
+      # outside a Flatpak.
+      - name: Package
+        run: |
+          set -euo pipefail
+          id=io.github.musicode1.ZapFastHebrew
+          tar xzf zapfast-he-linux-x86_64.tar.gz
+          install -Dm755 zapfast-he-linux-x86_64/zapfast AppDir/usr/bin/zapfast
+          install -Dm644 zapfast-he-linux-x86_64/zapfast.svg "AppDir/usr/share/icons/hicolor/scalable/apps/$id.svg"
+          mkdir -p AppDir/usr/share/applications
+          sed 's/^StartupWMClass=.*/StartupWMClass=zapfast/' "compose/flatpak/$id.desktop" \
+            > "AppDir/usr/share/applications/$id.desktop"
+          grep -qx StartupWMClass=zapfast "AppDir/usr/share/applications/$id.desktop"
+          ln -s "usr/share/applications/$id.desktop" "AppDir/$id.desktop"
+          ln -s "usr/share/icons/hicolor/scalable/apps/$id.svg" "AppDir/$id.svg"
+          ln -s "$id.svg" AppDir/.DirIcon
+          ln -s usr/bin/zapfast AppDir/AppRun
+          ARCH=x86_64 APPIMAGE_EXTRACT_AND_RUN=1 ./appimagetool --no-appstream \
+            --runtime-file runtime -u "$UPDATE_INFORMATION" AppDir ZapFast-Hebrew-x86_64.AppImage
+      # Runners have no FUSE, so it unpacks itself to run.
+      - name: Run the AppImage
+        run: |
+          set -euo pipefail
+          ./ZapFast-Hebrew-x86_64.AppImage --appimage-extract-and-run --version |
+            grep -Ex 'zapfast [0-9]+\.[0-9]+\.[0-9]+.*'
+          found=$(./ZapFast-Hebrew-x86_64.AppImage --appimage-updateinformation)
+          test "$found" = "$UPDATE_INFORMATION" || { echo "Update information: $found" >&2; exit 1; }
+          test -s ZapFast-Hebrew-x86_64.AppImage.zsync
+      - uses: actions/upload-artifact@v7
+        with:
+          name: appimage
+          path: |
+            ZapFast-Hebrew-x86_64.AppImage
+            ZapFast-Hebrew-x86_64.AppImage.zsync
+          if-no-files-found: error
+
+  # One app for Apple silicon and Intel, bundled by upstream's script, in a
+  # disk image. Not signed by Apple: bundle.sh signs it ad hoc, which arm64
+  # requires, and Gatekeeper blocks the first opening until it is allowed in
+  # System Settings. It keeps upstream's bundle id, which the notifications
+  # use too (src/notify.rs), so like the Windows build it takes the official
+  # app's place and data instead of running beside it.
+  macos:
+    needs: compose
+    if: needs.compose.outputs.build == 'true'
+    runs-on: macos-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: he
+          sparse-checkout: dist
+      - uses: actions/download-artifact@v8
+        with:
+          name: source
+      - run: tar xzf zapfast-he-source.tar.gz
+      - uses: dtolnay/rust-toolchain@stable
+      # The two release builds fill most of the runner's disk, as in
+      # upstream's release workflow.
+      - name: Build both architectures
+        working-directory: zapfast
+        run: |
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin
+          cargo build --locked --release --target aarch64-apple-darwin
+          cargo build --locked --release --target x86_64-apple-darwin
+          mkdir ../universal
+          lipo -create target/aarch64-apple-darwin/release/zapfast \
+            target/x86_64-apple-darwin/release/zapfast -output ../universal/zapfast
+          rm -rf target
+      - name: App and disk image
+        run: |
+          set -euo pipefail
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' zapfast/Cargo.toml | head -n 1)
+          test -n "$version"
+          mkdir image
+          bash zapfast/packaging/macos/bundle.sh universal/zapfast image/ZapFast.app "$version"
+          ln -s /Applications image/Applications
+          cp he/dist/macos-readme.txt image/README-HE.txt
+          cp zapfast/LICENSE zapfast/THIRD-PARTY-NOTICES.md image/
+          hdiutil create -volname "ZapFast Hebrew" -srcfolder image -fs HFS+ -format UDZO \
+            -ov ZapFast-Hebrew-macOS.dmg
+      # The app as it comes out of the disk image: its signature, both
+      # architectures, the microphone and camera permissions, and a start
+      # with an empty home that lasts.
+      - name: Check the app in the disk image
+        run: |
+          set -euo pipefail
+          mount="$RUNNER_TEMP/dmg"
+          mkdir "$mount"
+          hdiutil attach ZapFast-Hebrew-macOS.dmg -readonly -nobrowse -mountpoint "$mount"
+          app="$mount/ZapFast.app"
+          codesign --verify --strict --deep "$app"
+          lipo "$app/Contents/MacOS/zapfast" -verify_arch x86_64 arm64
+          codesign --display --entitlements - --xml "$app" > "$RUNNER_TEMP/entitlements.plist"
+          python3 - "$app/Contents/Info.plist" "$RUNNER_TEMP/entitlements.plist" <<'PY'
+          import plistlib, sys
+          info = plistlib.load(open(sys.argv[1], "rb"))
+          entitlements = plistlib.load(open(sys.argv[2], "rb"))
+          for key in ("NSMicrophoneUsageDescription", "NSCameraUsageDescription"):
+              assert info.get(key, "").strip(), f"Info.plist lacks {key}"
+          for key in ("com.apple.security.device.audio-input", "com.apple.security.device.camera"):
+              assert entitlements.get(key) is True, f"the signature lacks {key}"
+          PY
+          "$app/Contents/MacOS/zapfast" --version | grep -Ex 'zapfast [0-9]+\.[0-9]+\.[0-9]+.*'
+          mkdir "$RUNNER_TEMP/home"
+          HOME="$RUNNER_TEMP/home" "$app/Contents/MacOS/zapfast" &
+          pid=$!
+          sleep 15
+          kill -0 "$pid" || { echo "ZapFast quit within 15 seconds of starting" >&2; exit 1; }
+          kill "$pid"
+          wait "$pid" || true
+          hdiutil detach "$mount"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: macos
+          path: ZapFast-Hebrew-macOS.dmg
+          if-no-files-found: error
+
   release:
-    needs: [compose, test, linux, windows, flatpak]
+    needs: [compose, test, linux, windows, flatpak, appimage, macos]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -235,8 +387,9 @@ jobs:
         run: |
           gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
             --title "ZapFast בעברית ($TAG)" --notes-file release-notes.md --latest \
-            ZapFast-Hebrew-Windows-x64.zip zapfast-he-linux-x86_64.tar.gz ZapFast-Hebrew-x86_64.flatpak \
-            zapfast-he-source.tar.gz
+            ZapFast-Hebrew-Windows-x64.zip ZapFast-Hebrew-macOS.dmg \
+            ZapFast-Hebrew-x86_64.AppImage ZapFast-Hebrew-x86_64.AppImage.zsync \
+            zapfast-he-linux-x86_64.tar.gz ZapFast-Hebrew-x86_64.flatpak zapfast-he-source.tar.gz
       - name: Keep the five newest releases
         run: |
           gh release list --repo "$GITHUB_REPOSITORY" --limit 100 --json tagName,createdAt \
