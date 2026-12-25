@@ -795,7 +795,7 @@ fn hand_to_main(main: &mut App, ctx: &egui::Context) {
                     show = true;
                 }
             }
-            Route::Here | Route::Drop => {}
+            Route::Here | Route::Drop | Route::MainOnly => {}
         }
     }
     if show {

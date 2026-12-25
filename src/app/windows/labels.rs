@@ -64,7 +64,10 @@ mod tests {
         assert_eq!(open_failed(Locale::Hebrew), "לא ניתן לפתוח חלון חדש");
         assert_eq!(open_failed(Locale::English), "Could not open a new window");
         assert_eq!(main_only(Locale::Hebrew), "אפשר לעשות את זה רק בחלון הראשי");
-        assert_eq!(main_only(Locale::English), "Only the main window can do this");
+        assert_eq!(
+            main_only(Locale::English),
+            "Only the main window can do this"
+        );
     }
 
     #[test]
