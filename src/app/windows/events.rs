@@ -101,11 +101,10 @@ pub fn wants(view: &View<'_>, event: &Event) -> bool {
         Event::GroupPermissionSaved { chat, .. } | Event::GroupMemberChanged { chat, .. } => {
             about(chat)
         }
-        Event::Receipts(receipts) => {
-            app.receipts_watch.as_ref().is_some_and(|(chat, message)| {
-                *chat == receipts.chat && *message == receipts.message
-            })
-        }
+        Event::Receipts(receipts) => app
+            .receipts_watch
+            .as_ref()
+            .is_some_and(|(chat, message)| *chat == receipts.chat && *message == receipts.message),
         Event::GroupMembersAdded { chat, .. } => {
             matches!(&app.dialog, Some(Dialog::AddGroupMembers(shown)) if shown == chat)
         }
@@ -125,9 +124,7 @@ pub fn shares(view: &View<'_>, event: &Event) -> bool {
         Event::SearchHits { query, .. } => {
             !query.is_empty() && view.search.trim() == query.as_str()
         }
-        Event::ChatSharedChanged(chat) => {
-            app.info.as_ref().is_some_and(|info| &info.chat == chat)
-        }
+        Event::ChatSharedChanged(chat) => app.info.as_ref().is_some_and(|info| &info.chat == chat),
         Event::MessageDeleted { chat, .. } => view.open == Some(chat.as_str()),
         _ => false,
     }
@@ -352,7 +349,10 @@ mod tests {
         let mut reading = view(&app, &account, Some("ada"));
         reading.reading = true;
         assert!(read_here(&reading, &incoming(true)));
-        assert!(!read_here(&view(&app, &account, Some("ada")), &incoming(true)));
+        assert!(!read_here(
+            &view(&app, &account, Some("ada")),
+            &incoming(true)
+        ));
         assert!(!wants(&reading, &incoming(true)));
         assert!(matches!(
             unnoticed(incoming(true)),
