@@ -3,8 +3,9 @@ name: Build ZapFast Plus
 # Upstream main with the pull requests in compose/prs.txt merged over it
 # and the patches in compose/ applied (compose/compose.sh), built for Linux
 # (also as a Flatpak and an AppImage), Windows and macOS and published as a
-# release. Runs every six hours and builds only when upstream main, one of
-# the pull requests, or this branch changed since the last release.
+# release, which gets the macOS disk image when that build finishes. Runs
+# every six hours and builds only when upstream main, one of the pull
+# requests, or this branch changed since the last release.
 on:
   schedule:
     - cron: '23 */6 * * *'
@@ -370,8 +371,12 @@ jobs:
           path: ZapFast-Plus-macOS.dmg
           if-no-files-found: error
 
+  # The release does not wait for macOS: GitHub sometimes finds no Mac
+  # runner for a long while, and the job is cancelled after about fifteen
+  # minutes. release-macos below adds the disk image when the Mac build
+  # finishes.
   release:
-    needs: [compose, test, linux, windows, flatpak, appimage, macos]
+    needs: [compose, test, linux, windows, flatpak, appimage]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -387,7 +392,7 @@ jobs:
         run: |
           gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
             --title "ZapFast Plus ($TAG)" --notes-file release-notes.md --latest \
-            ZapFast-Plus-Windows-x64.zip ZapFast-Plus-macOS.dmg \
+            ZapFast-Plus-Windows-x64.zip \
             ZapFast-Plus-x86_64.AppImage ZapFast-Plus-x86_64.AppImage.zsync \
             zapfast-plus-linux-x86_64.tar.gz ZapFast-Plus-x86_64.flatpak zapfast-plus-source.tar.gz
       - name: Keep the five newest releases
@@ -397,3 +402,24 @@ jobs:
             while read -r tag; do
               gh release delete "$tag" --repo "$GITHUB_REPOSITORY" --cleanup-tag --yes
             done
+
+  # Adds the disk image to the release above. If the Mac build failed or
+  # found no runner, the release stays without it, and
+  # `gh run rerun <run id> --failed --repo MusiCode1/zapfast` builds macOS
+  # again and then runs this job.
+  release-macos:
+    needs: [compose, release, macos]
+    if: needs.compose.outputs.build == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ needs.compose.outputs.tag }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: macos
+      - name: Add the disk image
+        run: gh release upload "$TAG" ZapFast-Plus-macOS.dmg --repo "$GITHUB_REPOSITORY" --clobber
