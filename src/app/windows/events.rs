@@ -77,9 +77,6 @@ pub fn wants(view: &View<'_>, event: &Event) -> bool {
             &app.dialog,
             Some(Dialog::Forward { chat, messages: shown }) if chat == from_chat && shown == messages
         ),
-        Event::PollCreated { chat, .. } => {
-            matches!(&app.dialog, Some(Dialog::CreatePoll(shown)) if shown == chat)
-        }
         Event::ChatExportFinished { .. } => matches!(app.dialog, Some(Dialog::ExportChat { .. })),
         Event::InvitePreview { target, .. } | Event::InviteJoined { target, .. } => app
             .invite
@@ -100,15 +97,9 @@ pub fn wants(view: &View<'_>, event: &Event) -> bool {
         Event::GroupPermissionSaved { chat, .. } | Event::GroupMemberChanged { chat, .. } => {
             about(chat)
         }
-        Event::Receipts(receipts) => app
-            .receipts_watch
-            .as_ref()
-            .is_some_and(|(chat, message)| *chat == receipts.chat && *message == receipts.message),
-        Event::GroupMembersAdded { chat, .. } => {
-            matches!(&app.dialog, Some(Dialog::AddGroupMembers(shown)) if shown == chat)
-        }
         Event::GroupCreated { request, .. } => view.new_group_request == Some(*request),
-        Event::NewGroupPicture(_) => matches!(app.dialog, Some(Dialog::NewChat)),
+        // A poll made, members added and a new group's picture come back
+        // without saying who asked: only the main window asks for them.
         _ => false,
     }
 }
@@ -128,6 +119,12 @@ pub fn shares(view: &View<'_>, event: &Event) -> bool {
         // the chat again would take what arrived since, and its search hits
         // and its quote or edit would point at messages that are gone.
         Event::ChatCleared { .. } => true,
+        // The receipts of a group message, wherever its info is open: the
+        // worker follows one message for all of the account's windows.
+        Event::Receipts(receipts) => app
+            .receipts_watch
+            .as_ref()
+            .is_some_and(|(chat, message)| *chat == receipts.chat && *message == receipts.message),
         _ => false,
     }
 }
@@ -152,6 +149,7 @@ pub fn copy(event: &Event) -> Option<Event> {
             chat: chat.clone(),
             through: *through,
         }),
+        Event::Receipts(receipts) => Some(Event::Receipts(receipts.clone())),
         _ => None,
     }
 }
@@ -355,6 +353,48 @@ mod tests {
         assert!(wants(&asking, &created));
         asking.new_group_request = Some(8);
         assert!(!wants(&asking, &created));
+    }
+
+    #[test]
+    fn what_only_the_main_window_asks_for_goes_to_it() {
+        let mut app = app();
+        let account = account();
+        app.dialog = Some(Dialog::CreatePoll("ada".to_owned()));
+        let poll = Event::PollCreated {
+            chat: "ada".to_owned(),
+            error: None,
+        };
+        assert!(!wants(&view(&app, &account, Some("ada")), &poll));
+        app.dialog = Some(Dialog::AddGroupMembers("ada".to_owned()));
+        let added = Event::GroupMembersAdded {
+            chat: "ada".to_owned(),
+            result: Err(crate::group_admin::Failure::Offline),
+        };
+        assert!(!wants(&view(&app, &account, None), &added));
+        app.dialog = Some(Dialog::NewChat);
+        let picture = Event::NewGroupPicture(Err(String::new()));
+        assert!(!wants(&view(&app, &account, None), &picture));
+    }
+
+    #[test]
+    fn receipts_are_copied_to_every_window_showing_them() {
+        let mut app = app();
+        let account = account();
+        let receipts = Event::Receipts(crate::model::MessageReceipts {
+            chat: "group".to_owned(),
+            message: "m".to_owned(),
+            recipients: Vec::new(),
+        });
+        assert!(!shares(&view(&app, &account, None), &receipts));
+        app.receipts_watch = Some(("group".to_owned(), "other".to_owned()));
+        assert!(!shares(&view(&app, &account, None), &receipts));
+        app.receipts_watch = Some(("group".to_owned(), "m".to_owned()));
+        assert!(shares(&view(&app, &account, None), &receipts));
+        assert!(!wants(&view(&app, &account, None), &receipts));
+        assert!(matches!(
+            copy(&receipts),
+            Some(Event::Receipts(copied)) if copied.message == "m"
+        ));
     }
 
     #[test]

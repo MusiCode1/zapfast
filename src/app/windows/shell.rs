@@ -11,6 +11,7 @@ use std::time::Instant;
 use super::actions::{self, Route};
 use super::events::{self, Gone, View};
 use super::policy::{self, Decision, Held, Holder, Kind, Request, Window, WindowId};
+use super::receipts::{self, Watch};
 use super::{labels, pictures, prefs, presence};
 use crate::account::Account;
 use crate::app::{App, AttachmentId};
@@ -65,10 +66,24 @@ pub fn close_all(main: &mut App) {
     for extra in std::mem::take(&mut windows.open) {
         extra.close(main);
     }
+    // No window keeps an account online any longer.
+    windows.tell_presence(main);
     WINDOWS.set(windows);
     HELD.set(Vec::new());
     REQUESTS.set(Vec::new());
     FORWARD.set(Vec::new());
+}
+
+/// At every pass of the app, drawn or not, after the main window's own
+/// work: a window no one is in front of any longer stops keeping its
+/// account online, though it may not be drawn again for a while.
+pub fn logic(main: &mut App, ctx: &egui::Context) {
+    if WINDOWS.with_borrow(|windows| windows.open.is_empty()) {
+        return;
+    }
+    let mut windows = WINDOWS.take();
+    windows.away(main, ctx);
+    WINDOWS.set(windows);
 }
 
 /// At the start of [`App::apply_backend_event`]. An event that answers what
@@ -262,15 +277,6 @@ fn still_there(main: &App, account: &AccountId, action: &Action) -> bool {
     actions::chat_of(action).is_none_or(|chat| find_chat(main, account, chat).is_some())
 }
 
-/// The group message whose receipts the main window follows for `account`.
-fn main_watch(main: &App, account: &AccountId) -> Option<(ChatId, String)> {
-    if &main.account().id == account {
-        main.receipts_watch.clone()
-    } else {
-        None
-    }
-}
-
 /// Takes from the chat list's search what the window may no longer show:
 /// the hits in chats that went, or that were locked while their folder is
 /// shut here.
@@ -343,9 +349,17 @@ struct Windows {
     next: WindowId,
     /// What each account's worker was told about someone looking at it.
     presence: HashMap<AccountId, presence::Told>,
-    /// The receipts the main window followed, on the account it showed, as
-    /// last seen.
-    main_watch: Option<(AccountId, Option<(ChatId, String)>)>,
+    /// What each account's worker follows the receipts of, as far as it
+    /// was told.
+    receipts: HashMap<AccountId, Option<Watch>>,
+    /// The main window's account and the receipts it followed there, as
+    /// last seen, and when it opened them.
+    main_watch: Option<(AccountId, Option<Watch>)>,
+    main_since: u64,
+    /// Counts what windows opened, to tell which one opened last.
+    clock: u64,
+    /// The windows were drawn since the app's last pass.
+    drawn: bool,
 }
 
 impl Windows {
@@ -359,7 +373,7 @@ impl Windows {
                 extra.lend(main, silence);
             }
         }
-        self.follow_main_watch(main);
+        self.drawn = true;
         let passed_on = self.serve(main, ctx);
         let stale = policy::stale(&on_screen(main), &self.views());
         self.close(main, &stale);
@@ -376,33 +390,86 @@ impl Windows {
         }
         self.close(main, &closing);
         self.publish(main);
+        self.follow_receipts(main);
         self.tell_presence(main);
         passed_on
     }
 
-    /// The worker follows one group message's receipts for each account.
-    /// The main window, done with its own, tells it to follow none; a window
-    /// still showing another's tells it again.
-    fn follow_main_watch(&mut self, main: &mut App) {
+    /// The worker follows one group message's receipts for each account:
+    /// the one whose info was opened last in any of its windows, then the
+    /// one before. The main window tells it whenever its own changes, and
+    /// what it told is what the worker follows.
+    fn follow_receipts(&mut self, main: &mut App) {
         let seen = (main.account().id.clone(), main.receipts_watch.clone());
-        if self.main_watch.as_ref() == Some(&seen) {
-            return;
+        let mut main_told = None;
+        if self.main_watch.as_ref() != Some(&seen) {
+            // Turning to another account forgets what the main window
+            // followed on the last one without telling its worker.
+            let same = self
+                .main_watch
+                .as_ref()
+                .is_some_and(|(account, _)| *account == seen.0);
+            if same || seen.1.is_some() {
+                main_told = Some(seen.clone());
+            }
+            if seen.1.is_some() {
+                self.clock += 1;
+                self.main_since = self.clock;
+            }
+            self.main_watch = Some(seen);
         }
-        let (account, watch) = seen.clone();
-        self.main_watch = Some(seen);
-        if watch.is_some() {
-            return;
+        for extra in &mut self.open {
+            if extra.watch_seen != extra.app.receipts_watch {
+                extra.watch_seen.clone_from(&extra.app.receipts_watch);
+                self.clock += 1;
+                extra.watch_since = self.clock;
+            }
         }
-        let wanted = self
-            .open
-            .iter()
-            .find(|extra| extra.account == account && extra.app.receipts_watch.is_some())
-            .map(|extra| extra.app.receipts_watch.clone());
-        if let Some(wanted) = wanted
-            && let Some(held) = main.accounts.iter_mut().find(|held| held.id == account)
-        {
-            held.backend.send(Command::WatchReceipts(wanted));
+        let main_account = main.account().id.clone();
+        let main_wanted = main
+            .receipts_watch
+            .clone()
+            .map(|watch| (self.main_since, watch));
+        for account in &mut main.accounts {
+            let mut wanted: Vec<(u64, Watch)> = self
+                .open
+                .iter()
+                .filter(|extra| extra.account == account.id)
+                .filter_map(|extra| Some((extra.watch_since, extra.app.receipts_watch.clone()?)))
+                .collect();
+            if account.id == main_account {
+                wanted.extend(main_wanted.clone());
+            }
+            let told = main_told
+                .as_ref()
+                .filter(|(told, _)| *told == account.id)
+                .map(|(_, watch)| watch.clone());
+            let heard = self.receipts.entry(account.id.clone()).or_default();
+            if let Some(watch) = receipts::tell(heard, told, receipts::newest(&wanted)) {
+                account.backend.send(Command::WatchReceipts(watch));
+            }
         }
+        self.receipts
+            .retain(|id, _| main.accounts.iter().any(|account| &account.id == id));
+    }
+
+    /// Between the windows' frames: one no longer in front of anyone, or
+    /// no longer drawn at all, is not there for its account's presence.
+    fn away(&mut self, main: &mut App, ctx: &egui::Context) {
+        let drawn = std::mem::take(&mut self.drawn);
+        ctx.input(|input| {
+            for extra in &mut self.open {
+                let unfocused = input
+                    .raw
+                    .viewports
+                    .get(&extra.viewport())
+                    .is_some_and(|info| info.focused == Some(false));
+                if !drawn || unfocused {
+                    extra.present = false;
+                }
+            }
+        });
+        self.tell_presence(main);
     }
 
     /// Tells each account's worker that someone is looking at it while a
@@ -445,7 +512,8 @@ impl Windows {
             }
         }
         // The window showing the chat carries out what was asked for it,
-        // and comes forward. Gone since, nothing carries it out.
+        // and comes forward. Gone since, nothing carries it out, and nothing
+        // comes forward.
         let mut passed_on = Vec::new();
         for (holder, account, action) in FORWARD.take() {
             match policy::decide(&Request::Focus(holder), &on_screen(main), &self.views()) {
@@ -456,8 +524,8 @@ impl Windows {
                     {
                         if there {
                             extra.app.actions.push(action);
+                            extra.focus = true;
                         }
-                        extra.focus = true;
                     }
                 }
                 Decision::FocusMain => passed_on.push((account, action)),
@@ -745,6 +813,8 @@ impl Windows {
             data: egui::util::IdTypeMap::default(),
             focus: true,
             present: false,
+            watch_seen: None,
+            watch_since: 0,
             broken: false,
             dir,
         })
@@ -770,8 +840,8 @@ fn hand_on(main: &mut App, passed_on: Vec<(AccountId, Action)>, ctx: &egui::Cont
     for (account, action) in passed_on {
         if main.account().id == account && still_there(main, &account, &action) {
             main.apply(action, ctx);
+            focus_main(ctx);
         }
-        focus_main(ctx);
     }
 }
 
@@ -830,8 +900,10 @@ struct Own {
     search_hits: Vec<Message>,
     search_due: Option<Instant>,
     /// What its dialogs are writing, and what they wait for: a group made or
-    /// added to, a poll or a location sent from one window must be what was
-    /// written there, for the chat or the group shown there.
+    /// a location sent from one window must be what was written there, for
+    /// the chat shown there. A poll is made in the main window only; the
+    /// window keeps its own empty draft, so that what it does to its own
+    /// leaves the main window's alone.
     new_group: Option<crate::new_group::Draft>,
     new_group_request: Option<u64>,
     poll_draft: PollDraft,
@@ -873,6 +945,9 @@ struct Extra {
     focus: bool,
     /// Someone was in front of it in its last frame: it had the keyboard.
     present: bool,
+    /// The receipts it showed, as last seen, and when it opened them.
+    watch_seen: Option<Watch>,
+    watch_since: u64,
     /// The window ended up holding other accounts than the one lent, from an
     /// account linked in it: it closes.
     broken: bool,
@@ -948,14 +1023,17 @@ impl Extra {
         event
     }
 
+    fn viewport(&self) -> egui::ViewportId {
+        egui::ViewportId::from_hash_of(("zapfast-extra-window", self.id))
+    }
+
     /// Draws the window. False when it is to close.
     fn show(&mut self, main: &mut App, ctx: &egui::Context) -> bool {
-        let viewport = egui::ViewportId::from_hash_of(("zapfast-extra-window", self.id));
+        let viewport = self.viewport();
         let kind = self.kind;
         let focus = std::mem::take(&mut self.focus);
         let locale = main.locale;
         let given = main.settings.clone();
-        let main_watch = main_watch(main, &self.account);
         let mut data = std::mem::take(&mut self.data);
         let mut seen = Seen::default();
         let mut changed = None;
@@ -985,7 +1063,7 @@ impl Extra {
                 }
                 let closing = ctx.input(|input| input.viewport().close_requested());
                 ctx.data_mut(|memory| std::mem::swap(memory, &mut data));
-                seen = draw(app, ui, &main_watch);
+                seen = draw(app, ui);
                 ctx.data_mut(|memory| std::mem::swap(memory, &mut data));
                 !closing
             });
@@ -1014,15 +1092,9 @@ impl Extra {
     /// Closes the window. Its draft goes back to its chat, as leaving the
     /// chat in the main window keeps one.
     fn close(mut self, main: &mut App) {
-        let main_watch = main_watch(main, &self.account);
-        self.lend(main, |app| {
-            // The receipts it followed go back to what the main window
-            // follows.
-            if app.receipts_watch.is_some() {
-                app.backend.send(Command::WatchReceipts(main_watch));
-            }
-            app.close_open_chat();
-        });
+        // The receipts it followed go back to those opened before, in the
+        // windows' next frame.
+        self.lend(main, App::close_open_chat);
         // Whatever the window still remembers about pictures is about ones
         // parked with a draft now, which the main window opens next.
         pictures::settle(
@@ -1057,9 +1129,7 @@ struct Seen {
 }
 
 /// One frame of an extra window, as the main window's shell runs one.
-/// `main_watch` is the group message whose receipts the main window
-/// follows on the window's account.
-fn draw(app: &mut App, ui: &mut egui::Ui, main_watch: &Option<(ChatId, String)>) -> Seen {
+fn draw(app: &mut App, ui: &mut egui::Ui) -> Seen {
     let ctx = ui.ctx().clone();
     let focused =
         ctx.input(|input| input.viewport().focused.unwrap_or(true)) && !app.app_lock.is_locked();
@@ -1092,12 +1162,12 @@ fn draw(app: &mut App, ui: &mut egui::Ui, main_watch: &Option<(ChatId, String)>)
         app.mark_read(&open);
     }
     app.accounts[0].reported_online = recorded;
-    // The worker follows the receipts of the group message whose info is
-    // open here; once it closes, those the main window follows, if any.
-    let watched = app.receipts_watch.is_some();
-    app.follow_receipts();
-    if watched && app.receipts_watch.is_none() && main_watch.is_some() {
-        app.backend.send(Command::WatchReceipts(main_watch.clone()));
+    // Which receipts the worker follows is chosen for every window of the
+    // account at once, after them all: the window only says what it shows.
+    let wanted = receipts::wanted(app.dialog.as_ref());
+    if wanted != app.receipts_watch {
+        app.message_receipts = None;
+        app.receipts_watch = wanted;
     }
     Seen {
         present: focused && !app.window_hidden,

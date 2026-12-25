@@ -877,6 +877,7 @@ impl Shell {
             tour.drive(app, ctx);
         }
         app.background_frame(ctx);
+        zapfast::app::windows::logic(app, ctx);
         app.window_logic(ctx);
         #[cfg(all(unix, not(target_os = "macos")))]
         self.links.drive(ctx, frame);

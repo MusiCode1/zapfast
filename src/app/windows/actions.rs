@@ -6,7 +6,7 @@
 //! list of accounts, a call) is the main window's: done in the extra window,
 //! it would change a copy that nobody keeps, or nothing at all.
 
-use crate::model::{Action, Page};
+use crate::model::{Action, Dialog, Page};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Route {
@@ -93,9 +93,15 @@ pub fn route(action: &Action) -> Route {
         Action::SwitchAccount(_) | Action::CycleAccount(_) | Action::CancelAddAccount => {
             Route::Drop
         }
-        // The picture comes back without its asker, and opens a sticker
-        // ready to send to the chat on screen.
-        Action::PickStickerPicture => Route::MainOnly,
+        // The answers come back without saying who asked: the picture opens
+        // a sticker ready to send to the chat on screen, or goes into the
+        // group being put together; the poll made, or the members added,
+        // close the dialog that asked.
+        Action::PickStickerPicture
+        | Action::PickNewGroupPicture
+        | Action::ShowDialog(Dialog::CreatePoll(_) | Dialog::AddGroupMembers(_))
+        | Action::CreatePoll { .. }
+        | Action::AddGroupMembers => Route::MainOnly,
         _ => Route::Here,
     }
 }
@@ -188,8 +194,22 @@ mod tests {
     }
 
     #[test]
-    fn a_sticker_from_a_picture_is_made_in_the_main_window_only() {
+    fn what_comes_back_without_its_asker_is_done_in_the_main_window_only() {
         assert_eq!(route(&Action::PickStickerPicture), Route::MainOnly);
+        assert_eq!(route(&Action::PickNewGroupPicture), Route::MainOnly);
+        assert_eq!(
+            route(&Action::ShowDialog(Dialog::CreatePoll("ada".into()))),
+            Route::MainOnly
+        );
+        assert_eq!(
+            route(&Action::ShowDialog(Dialog::AddGroupMembers("g".into()))),
+            Route::MainOnly
+        );
+        assert_eq!(route(&Action::AddGroupMembers), Route::MainOnly);
+        // Other dialogs, and the rest of a new group, stay in the window.
+        assert_eq!(route(&Action::ShowDialog(Dialog::NewChat)), Route::Here);
+        assert_eq!(route(&Action::RemoveNewGroupPicture), Route::Here);
+        assert_eq!(route(&Action::CreateGroup), Route::Here);
     }
 
     #[test]
