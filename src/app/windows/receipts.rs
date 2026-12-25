@@ -15,7 +15,9 @@ pub type Watch = (ChatId, String);
 /// info" is open on, as [`crate::app::App`] reads it.
 pub fn wanted(dialog: Option<&Dialog>) -> Option<Watch> {
     match dialog {
-        Some(Dialog::MessageInfo { chat, message }) if ChatKind::from_id(chat) == ChatKind::Group => {
+        Some(Dialog::MessageInfo { chat, message })
+            if ChatKind::from_id(chat) == ChatKind::Group =>
+        {
             Some((chat.clone(), message.clone()))
         }
         _ => None,

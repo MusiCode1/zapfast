@@ -521,11 +521,10 @@ impl Windows {
                     let there = still_there(main, &account, &action);
                     if let Some(extra) = self.find(id)
                         && extra.account == account
+                        && there
                     {
-                        if there {
-                            extra.app.actions.push(action);
-                            extra.focus = true;
-                        }
+                        extra.app.actions.push(action);
+                        extra.focus = true;
                     }
                 }
                 Decision::FocusMain => passed_on.push((account, action)),
