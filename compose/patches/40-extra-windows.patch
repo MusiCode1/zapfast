@@ -1,0 +1,3044 @@
+diff --git a/src/app.rs b/src/app.rs
+index da334f29b1bef6b9eed526bebf3f9116fb8e5e80..57722c263973845860d285194e3bbcde9fb500e8 100644
+--- a/src/app.rs
++++ b/src/app.rs
+@@ -2342,6 +2342,7 @@ impl App {
+ 
+     /// Restores the active account's remembered chat draft into the window composer.
+     fn restore_composer(&mut self) {
++        crate::app::windows::restoring(self);
+         // Whatever the composer held is not a link's text any more.
+         self.prefilled = None;
+         if let Some(id) = self.open_chat.clone() {
+@@ -4844,6 +4845,9 @@ impl App {
+     }
+ 
+     pub(crate) fn apply_backend_event(&mut self, event: Event, live: bool) {
++        let Some(event) = crate::app::windows::claim(self, event) else {
++            return;
++        };
+         match event {
+             Event::StorageStats {
+                 stats,
+@@ -7963,6 +7967,9 @@ impl App {
+ 
+     /// Opens an eligible chat, parking the previous draft and restoring this chat's composer.
+     fn open_chat(&mut self, id: ChatId) {
++        if crate::app::windows::elsewhere(self, &id) {
++            return;
++        }
+         // Community parent containers are browsed in Communities, not opened as conversations.
+         if self
+             .chat(&id)
+@@ -9152,6 +9159,9 @@ impl App {
+ 
+     /// Applies one model action after drawing the views, respecting the app lock and account state.
+     fn apply(&mut self, action: Action, ctx: &egui::Context) {
++        let Some(action) = crate::app::windows::redirect(self, action) else {
++            return;
++        };
+         self.all_unread_stale = true;
+         if self.app_lock.is_locked() && !allowed_while_locked(&action) {
+             // A clicked notification opens its message once unlocked, and a
+@@ -13168,6 +13178,9 @@ impl App {
+     /// window: media stops, a recording is discarded, the locked-chats folder
+     /// closes, and notifications already on the desktop are withdrawn.
+     pub fn lock_app(&mut self) {
++        if crate::app::windows::locking(self) {
++            return;
++        }
+         if self.settings.app_lock_hash.is_none() || self.app_lock.is_locked() {
+             return;
+         }
+@@ -15487,6 +15500,7 @@ fn notification_eligible(chat: &Chat, now: i64, message_at: i64) -> bool {
+ 
+ mod calls;
+ pub use calls::CallPerson;
++pub mod windows;
+ 
+ /// The composer characters in `start..end`, if the range is a real one.
+ fn composer_char_range(text: &str, start: usize, end: usize) -> Option<String> {
+diff --git a/src/app/windows/actions.rs b/src/app/windows/actions.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..be988649518ac88e9c1d8f182dff664bfe6b0779
+--- /dev/null
++++ b/src/app/windows/actions.rs
+@@ -0,0 +1,227 @@
++//! Which of an extra window's actions the main window carries out instead.
++//! Pure: it reads an action and says where it goes.
++//!
++//! An extra window is a second [`crate::app::App`] with one account lent to
++//! it. What belongs to the whole app (its settings, its lock, quitting, the
++//! list of accounts, a call) is the main window's: done in the extra window,
++//! it would change a copy that nobody keeps, or nothing at all.
++
++use crate::model::{Action, Dialog, Page};
++
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub enum Route {
++    /// The window carries it out itself.
++    Here,
++    /// The main window carries it out, whatever account it shows. `show`
++    /// brings the main window forward, for what opens there.
++    Main { show: bool },
++    /// The main window turns to the window's account and carries it out
++    /// there, brought forward: what it opens (the settings, a call, the
++    /// question before one) is that account's, and is answered there.
++    MainAs,
++    /// Nothing carries it out: it has no meaning in a window that holds one
++    /// account.
++    Drop,
++    /// Nothing carries it out, and the window says it is for the main window
++    /// only: its answer does not say who asked, and could reach a window, or
++    /// a chat, that did not ask for it.
++    MainOnly,
++}
++
++pub fn route(action: &Action) -> Route {
++    match action {
++        // The settings are the app's, and the page shows the account on
++        // screen.
++        Action::ToggleSettings | Action::Open(Page::Settings | Page::Wallpaper) => Route::MainAs,
++        Action::ShowUpdate
++        | Action::DownloadUpdate
++        | Action::InstallUpdate
++        | Action::AppLockForm(_)
++        | Action::SubmitAppLockForm
++        | Action::SetAutoLock(_) => Route::Main { show: true },
++        Action::SetTheme(_)
++        | Action::SetFont(_)
++        | Action::SetCustomTitlebar(_)
++        | Action::SetInterfaceLanguage(_)
++        | Action::SetCustomTheme(_)
++        | Action::SetWallpaperColor(_)
++        | Action::SetWallpaperDoodles(_)
++        | Action::PickWallpaperImage
++        | Action::RemoveWallpaperImage
++        | Action::ReloadThemes
++        | Action::OpenThemesFolder
++        | Action::SettingsChanged
++        | Action::SetStartWithSystem(_)
++        | Action::SetNotificationSound { .. }
++        | Action::PickNotificationSound { .. }
++        | Action::PickDownloadFolder
++        | Action::SetDownloadFolder(_)
++        | Action::SetKeepChatsArchived(_)
++        | Action::SetProxy(_)
++        | Action::SetPreferredDevice(..)
++        | Action::ZoomBy(_)
++        | Action::ResetZoom
++        | Action::CloseUpdate
++        | Action::LockApp
++        | Action::Quit => Route::Main { show: false },
++        // The accounts: adding one, or removing one by name.
++        Action::AddAccount | Action::RemoveAccount(_) | Action::ClearMediaCache(_) => {
++            Route::Main { show: true }
++        }
++        Action::SetAccountNotifications(..) => Route::Main { show: false },
++        // A call runs in the main window, which hears its events, and so
++        // does the question asked before one.
++        Action::StartCall(_)
++        | Action::StartVideoCall(_)
++        | Action::CallWithoutProxy { .. }
++        | Action::JoinCallLink { .. } => Route::MainAs,
++        Action::OpenUrl(url) if crate::safety::call_link(url).is_some() => Route::MainAs,
++        Action::AnswerCall
++        | Action::AnswerCallWithoutProxy(..)
++        | Action::DeclineCall
++        | Action::HangupCall
++        | Action::ReturnToCall => Route::Main { show: true },
++        Action::SetCallMuted(_)
++        | Action::SetCallSpeakerMuted(_)
++        | Action::SetCallCamera(_)
++        | Action::SetCallMicrophone(_)
++        | Action::SetCallSpeaker(_)
++        | Action::SetCallCameraDevice(_)
++        | Action::LeaveCallSurface
++        | Action::ToggleCallFullscreen => Route::Main { show: false },
++        // One account, so nothing to switch to or to cancel adding.
++        Action::SwitchAccount(_) | Action::CycleAccount(_) | Action::CancelAddAccount => {
++            Route::Drop
++        }
++        // The answers come back without saying who asked: the picture opens
++        // a sticker ready to send to the chat on screen, or goes into the
++        // group being put together; the poll made, or the members added,
++        // close the dialog that asked.
++        Action::PickStickerPicture
++        | Action::PickNewGroupPicture
++        | Action::ShowDialog(Dialog::CreatePoll(_) | Dialog::AddGroupMembers(_))
++        | Action::CreatePoll { .. }
++        | Action::AddGroupMembers => Route::MainOnly,
++        _ => Route::Here,
++    }
++}
++
++/// The action as the main window carries it out for a window: asked for
++/// from the window, the settings open, whatever the main window showed.
++pub fn for_main(action: Action) -> Action {
++    match action {
++        Action::ToggleSettings => Action::Open(Page::Settings),
++        action => action,
++    }
++}
++
++/// The chat an action goes to a place in. The window showing that chat
++/// carries it out, so the place is found where the chat is.
++pub fn goes_into(action: &Action) -> Option<&str> {
++    match action {
++        Action::OpenMessage { chat, .. } => Some(chat),
++        _ => None,
++    }
++}
++
++/// The chat an action passed on to another window opens, or goes into: it
++/// is carried out there only while that chat still exists.
++pub fn chat_of(action: &Action) -> Option<&str> {
++    match action {
++        Action::OpenChat(chat) => Some(chat),
++        action => goes_into(action),
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use crate::model::AccountId;
++
++    #[test]
++    fn the_app_wide_go_to_the_main_window() {
++        assert_eq!(route(&Action::Quit), Route::Main { show: false });
++        assert_eq!(route(&Action::LockApp), Route::Main { show: false });
++        assert_eq!(route(&Action::ZoomBy(0.1)), Route::Main { show: false });
++        assert_eq!(route(&Action::AddAccount), Route::Main { show: true });
++        assert_eq!(
++            route(&Action::RemoveAccount(AccountId("2".into()))),
++            Route::Main { show: true }
++        );
++    }
++
++    #[test]
++    fn the_settings_and_calls_open_for_the_window_s_account() {
++        assert_eq!(route(&Action::ToggleSettings), Route::MainAs);
++        assert_eq!(route(&Action::Open(Page::Settings)), Route::MainAs);
++        assert_eq!(route(&Action::StartCall("ada".into())), Route::MainAs);
++        assert_eq!(
++            for_main(Action::ToggleSettings),
++            Action::Open(Page::Settings)
++        );
++        assert_eq!(for_main(Action::Quit), Action::Quit);
++    }
++
++    #[test]
++    fn a_call_link_asks_in_the_main_window_and_other_links_stay() {
++        assert_eq!(
++            route(&Action::OpenUrl(
++                "https://call.whatsapp.com/voice/abcdefghijklmnopqrstuv".into()
++            )),
++            Route::MainAs
++        );
++        assert_eq!(
++            route(&Action::OpenUrl("https://example.com/".into())),
++            Route::Here
++        );
++    }
++
++    #[test]
++    fn the_chats_stay_in_the_window() {
++        assert_eq!(route(&Action::Open(Page::Chats)), Route::Here);
++        assert_eq!(route(&Action::OpenChat("ada".into())), Route::Here);
++        assert_eq!(route(&Action::CloseWindow), Route::Here);
++        assert_eq!(route(&Action::Unlink), Route::Here);
++    }
++
++    #[test]
++    fn switching_accounts_means_nothing_in_a_window_of_one() {
++        assert_eq!(
++            route(&Action::SwitchAccount(AccountId("2".into()))),
++            Route::Drop
++        );
++        assert_eq!(route(&Action::CycleAccount(1)), Route::Drop);
++    }
++
++    #[test]
++    fn what_comes_back_without_its_asker_is_done_in_the_main_window_only() {
++        assert_eq!(route(&Action::PickStickerPicture), Route::MainOnly);
++        assert_eq!(route(&Action::PickNewGroupPicture), Route::MainOnly);
++        assert_eq!(
++            route(&Action::ShowDialog(Dialog::CreatePoll("ada".into()))),
++            Route::MainOnly
++        );
++        assert_eq!(
++            route(&Action::ShowDialog(Dialog::AddGroupMembers("g".into()))),
++            Route::MainOnly
++        );
++        assert_eq!(route(&Action::AddGroupMembers), Route::MainOnly);
++        // Other dialogs, and the rest of a new group, stay in the window.
++        assert_eq!(route(&Action::ShowDialog(Dialog::NewChat)), Route::Here);
++        assert_eq!(route(&Action::RemoveNewGroupPicture), Route::Here);
++        assert_eq!(route(&Action::CreateGroup), Route::Here);
++    }
++
++    #[test]
++    fn where_an_action_goes() {
++        let open = Action::OpenMessage {
++            chat: "ada".into(),
++            message: "m".into(),
++        };
++        assert_eq!(goes_into(&open), Some("ada"));
++        assert_eq!(goes_into(&Action::OpenChat("ada".into())), None);
++        assert_eq!(chat_of(&open), Some("ada"));
++        assert_eq!(chat_of(&Action::OpenChat("bob".into())), Some("bob"));
++        assert_eq!(chat_of(&Action::Quit), None);
++    }
++}
+diff --git a/src/app/windows/events.rs b/src/app/windows/events.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..bc10ad483259f514760a600fa51a7b25017c4188
+--- /dev/null
++++ b/src/app/windows/events.rs
+@@ -0,0 +1,496 @@
++//! Which window an event from an account's worker belongs to. Pure: it
++//! reads an event and what a window is waiting for, and changes nothing.
++//!
++//! Every event reaches the main window, which keeps each account's chats,
++//! drafts and lists, and the extra windows read those as they draw. What a
++//! window holds of its own is the chat on screen and what is about it, its
++//! composer and its dialogs: the files staged there, the picture being
++//! edited, the searches, the info panel. An event about one of those goes to
++//! the window that holds it, which keeps the account's lists up to date as
++//! the main window would.
++
++use crate::app::{App, AttachmentId, LinkPreviewState};
++use crate::backend::{Event, LinkStatus};
++use crate::model::{AccountId, ChatId, Dialog};
++
++/// One window as an event sees it.
++pub struct View<'a> {
++    pub app: &'a App,
++    /// The account it shows. The window's own `App` holds a stand-in while
++    /// the account is not lent to it, so it is named here.
++    pub account: &'a AccountId,
++    /// The chat it shows, for the same reason.
++    pub open: Option<&'a str>,
++    /// What the chat list's search looks for there, for the same reason.
++    pub search: &'a str,
++    /// The group the window's New chat dialog waits to be made, for the
++    /// same reason.
++    pub new_group_request: Option<u64>,
++    /// The last chat export, and number lookup for a new contact, asked for
++    /// in the window. The account runs one of each at a time, whichever
++    /// window asks.
++    pub asked_export: Option<u64>,
++    pub asked_contact: Option<u64>,
++}
++
++/// What an event takes away from every window that shows it.
++#[derive(Clone, Debug, PartialEq, Eq)]
++pub enum Gone {
++    /// A chat that no longer exists: its draft goes with it.
++    Chat(ChatId),
++    /// The account was unlinked: every draft goes.
++    Account,
++}
++
++pub fn gone(event: &Event) -> Option<Gone> {
++    match event {
++        Event::ChatRemoved { chat } => Some(Gone::Chat(chat.clone())),
++        Event::Link(LinkStatus::LoggedOut) => Some(Gone::Account),
++        _ => None,
++    }
++}
++
++/// Whether the event answers this window, and not the main window.
++pub fn wants(view: &View<'_>, event: &Event) -> bool {
++    let app = view.app;
++    let shows = |chat: &str| view.open == Some(chat);
++    let about = |chat: &str| app.info.as_ref().is_some_and(|info| info.chat == chat);
++    match event {
++        // Asked for in the chat on screen, or about it: the window keeps the
++        // chat's messages and its scroll as the main window would.
++        Event::Picked { chat, .. }
++        | Event::SendRefused { chat, .. }
++        | Event::ChatHits { chat, .. }
++        | Event::Messages { chat, .. }
++        | Event::HistoryUnavailable { chat, .. } => shows(chat),
++        Event::Gifs { request, .. } => app.gif_pending && app.gif_request == *request,
++        Event::LinkPreview { url, .. } => app.composer_preview.as_ref().is_some_and(|asked| {
++            &asked.account == view.account
++                && &asked.url == url
++                && asked.state == LinkPreviewState::Loading
++        }),
++        Event::PicturePreviewReady { target, .. }
++        | Event::PictureInspected { target, .. }
++        | Event::PictureSampled { target, .. }
++        | Event::PictureEdited { target, .. } => holds(app, *target),
++        Event::ChatMedia { chat, .. } => app.viewer_media_chat.as_deref() == Some(chat.as_str()),
++        Event::ForwardLimit {
++            from_chat,
++            messages,
++            ..
++        } => matches!(
++            &app.dialog,
++            Some(Dialog::Forward { chat, messages: shown }) if chat == from_chat && shown == messages
++        ),
++        Event::ChatExportFinished { request, .. } => view.asked_export == Some(*request),
++        Event::InvitePreview { target, .. } | Event::InviteJoined { target, .. } => app
++            .invite
++            .as_ref()
++            .is_some_and(|invite| &invite.target == target),
++        Event::ContactReady { request, .. } | Event::ContactFailed { request, .. } => {
++            view.asked_contact == Some(*request)
++        }
++        Event::StickerPackPreview(_) => app.sticker_preview_pending,
++        // The info panel's lists and the answers to what it asked.
++        Event::ChatShared { request, .. } => {
++            app.info_media_pending && app.info_media_request == *request
++        }
++        Event::GroupPermissionSaved { chat, .. } | Event::GroupMemberChanged { chat, .. } => {
++            about(chat)
++        }
++        Event::GroupCreated { request, .. } => view.new_group_request == Some(*request),
++        // A poll made, members added and a new group's picture come back
++        // without saying who asked: only the main window asks for them.
++        _ => false,
++    }
++}
++
++/// Whether this window uses the event too, beside the main window. It gets
++/// a copy first, while what the event changes is still there to be seen.
++pub fn shares(view: &View<'_>, event: &Event) -> bool {
++    let app = view.app;
++    match event {
++        Event::GifAnimated { id, .. } => app.gif_results.iter().any(|gif| &gif.id == id),
++        Event::SearchHits { query, .. } => {
++            !query.is_empty() && view.search.trim() == query.as_str()
++        }
++        Event::ChatSharedChanged(chat) => app.info.as_ref().is_some_and(|info| &info.chat == chat),
++        Event::MessageDeleted { chat, .. } => view.open == Some(chat.as_str()),
++        // Every window of the account: a confirmation open there to clear
++        // the chat again would take what arrived since, and its search hits
++        // and its quote or edit would point at messages that are gone.
++        Event::ChatCleared { .. } => true,
++        // The group's invite link, wherever its info panel shows it: one
++        // window may ask for it, or reset it, while another shows it too.
++        Event::GroupInviteLink { chat, .. } => app
++            .info_invite
++            .as_ref()
++            .is_some_and(|(shown, _)| shown == chat),
++        // The receipts of a group message, wherever its info is open: the
++        // worker follows one message for all of the account's windows.
++        Event::Receipts(receipts) => app
++            .receipts_watch
++            .as_ref()
++            .is_some_and(|(chat, message)| *chat == receipts.chat && *message == receipts.message),
++        _ => false,
++    }
++}
++
++/// A copy of an event that more than one window uses.
++pub fn copy(event: &Event) -> Option<Event> {
++    match event {
++        Event::GifAnimated { id, path } => Some(Event::GifAnimated {
++            id: id.clone(),
++            path: path.clone(),
++        }),
++        Event::SearchHits { query, messages } => Some(Event::SearchHits {
++            query: query.clone(),
++            messages: messages.clone(),
++        }),
++        Event::ChatSharedChanged(chat) => Some(Event::ChatSharedChanged(chat.clone())),
++        Event::MessageDeleted { chat, id } => Some(Event::MessageDeleted {
++            chat: chat.clone(),
++            id: id.clone(),
++        }),
++        Event::ChatCleared { chat, through } => Some(Event::ChatCleared {
++            chat: chat.clone(),
++            through: *through,
++        }),
++        Event::Receipts(receipts) => Some(Event::Receipts(receipts.clone())),
++        Event::GroupInviteLink {
++            chat,
++            reset,
++            result,
++        } => Some(Event::GroupInviteLink {
++            chat: chat.clone(),
++            reset: *reset,
++            result: result.clone(),
++        }),
++        _ => None,
++    }
++}
++
++/// Whether the event files a call in a chat's history: the Calls page, in
++/// whichever window shows it, then reads its list again.
++pub fn files_a_call(event: &Event) -> bool {
++    match event {
++        Event::Messages { messages, .. } => messages
++            .iter()
++            .any(|message| matches!(message.content, crate::model::Content::Call { .. })),
++        _ => false,
++    }
++}
++
++/// Whether the attachment is this window's: staged in its composer, or the
++/// picture its editor is open on, reading or saving.
++fn holds(app: &App, id: AttachmentId) -> bool {
++    app.pending.iter().any(|staged| staged.id == id)
++        || app.picture_inspecting == Some(id)
++        || app
++            .picture_edit
++            .as_ref()
++            .is_some_and(|edit| edit.target == id)
++        || app.picture_applying.contains_key(&id)
++        || app.picture_unsaved.contains_key(&id)
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use crate::paths::AppDirs;
++    use crate::settings::Settings;
++
++    fn app() -> App {
++        let root =
++            std::env::temp_dir().join(format!("zapfast-extra-windows-{}", std::process::id()));
++        App::headless(AppDirs::under(&root), Settings::default()).0
++    }
++
++    fn account() -> AccountId {
++        AccountId("1".to_owned())
++    }
++
++    fn view<'a>(app: &'a App, account: &'a AccountId, open: Option<&'a str>) -> View<'a> {
++        View {
++            app,
++            account,
++            open,
++            search: "",
++            new_group_request: None,
++            asked_export: None,
++            asked_contact: None,
++        }
++    }
++
++    #[test]
++    fn what_was_asked_in_a_chat_goes_where_the_chat_is() {
++        let app = app();
++        let account = account();
++        let picked = Event::Picked {
++            chat: "ada".to_owned(),
++            paths: Vec::new(),
++            documents: false,
++        };
++        assert!(wants(&view(&app, &account, Some("ada")), &picked));
++        assert!(!wants(&view(&app, &account, Some("bob")), &picked));
++        assert!(!wants(&view(&app, &account, None), &picked));
++    }
++
++    #[test]
++    fn an_edited_picture_goes_to_the_window_saving_it() {
++        let mut app = app();
++        let account = account();
++        let edited = Event::PictureEdited {
++            target: 7,
++            result: Err(String::new()),
++        };
++        assert!(!wants(&view(&app, &account, None), &edited));
++        app.picture_inspecting = Some(7);
++        assert!(wants(&view(&app, &account, None), &edited));
++    }
++
++    #[test]
++    fn chat_search_hits_go_where_the_chat_is_searched() {
++        let app = app();
++        let account = account();
++        let hits = Event::ChatHits {
++            chat: "ada".to_owned(),
++            query: "hi".to_owned(),
++            from: None,
++            until: None,
++            messages: Vec::new(),
++            truncated: false,
++        };
++        assert!(wants(&view(&app, &account, Some("ada")), &hits));
++        assert!(!wants(&view(&app, &account, Some("bob")), &hits));
++    }
++
++    #[test]
++    fn a_removed_chat_and_an_unlinked_account_take_their_drafts() {
++        assert_eq!(
++            gone(&Event::ChatRemoved {
++                chat: "ada".to_owned()
++            }),
++            Some(Gone::Chat("ada".to_owned()))
++        );
++        assert_eq!(
++            gone(&Event::Link(LinkStatus::LoggedOut)),
++            Some(Gone::Account)
++        );
++        assert_eq!(gone(&Event::Link(LinkStatus::Connected)), None);
++    }
++
++    #[test]
++    fn a_gif_animation_is_copied_to_whoever_shows_the_gif() {
++        let animated = Event::GifAnimated {
++            id: "g".to_owned(),
++            path: None,
++        };
++        assert!(matches!(copy(&animated), Some(Event::GifAnimated { id, .. }) if id == "g"));
++        let app = app();
++        let account = account();
++        assert!(!shares(&view(&app, &account, None), &animated));
++    }
++
++    #[test]
++    fn a_chat_s_messages_go_where_the_chat_is() {
++        let app = app();
++        let account = account();
++        let page = Event::Messages {
++            chat: "ada".to_owned(),
++            messages: Vec::new(),
++            older: true,
++            complete: false,
++        };
++        assert!(wants(&view(&app, &account, Some("ada")), &page));
++        assert!(!wants(&view(&app, &account, Some("bob")), &page));
++        let deleted = Event::MessageDeleted {
++            chat: "ada".to_owned(),
++            id: "m".to_owned(),
++        };
++        assert!(shares(&view(&app, &account, Some("ada")), &deleted));
++        assert!(matches!(copy(&deleted), Some(Event::MessageDeleted { id, .. }) if id == "m"));
++    }
++
++    #[test]
++    fn search_hits_are_copied_to_the_window_searching_for_them() {
++        let app = app();
++        let account = account();
++        let hits = Event::SearchHits {
++            query: "hi".to_owned(),
++            messages: Vec::new(),
++        };
++        let mut searching = view(&app, &account, None);
++        searching.search = " hi ";
++        assert!(shares(&searching, &hits));
++        assert!(!shares(&view(&app, &account, None), &hits));
++        assert!(matches!(copy(&hits), Some(Event::SearchHits { query, .. }) if query == "hi"));
++    }
++
++    #[test]
++    fn shared_media_goes_to_the_window_that_asked_for_it() {
++        let mut app = app();
++        let account = account();
++        let shared = Event::ChatShared {
++            request: 7,
++            result: Err(String::new()),
++        };
++        assert!(!wants(&view(&app, &account, None), &shared));
++        app.info_media_request = 7;
++        app.info_media_pending = true;
++        assert!(wants(&view(&app, &account, None), &shared));
++    }
++
++    #[test]
++    fn a_cleared_chat_is_copied_to_every_window_of_its_account() {
++        let app = app();
++        let account = account();
++        let cleared = Event::ChatCleared {
++            chat: "ada".to_owned(),
++            through: 5,
++        };
++        assert!(shares(&view(&app, &account, None), &cleared));
++        assert!(shares(&view(&app, &account, Some("bob")), &cleared));
++        assert!(matches!(
++            copy(&cleared),
++            Some(Event::ChatCleared { chat, through: 5 }) if chat == "ada"
++        ));
++    }
++
++    #[test]
++    fn a_new_group_goes_to_the_window_that_asked_for_it() {
++        let app = app();
++        let account = account();
++        let created = Event::GroupCreated {
++            request: 9,
++            result: Err(crate::new_group::CreateFailure::NoName),
++        };
++        assert!(!wants(&view(&app, &account, None), &created));
++        let mut asking = view(&app, &account, None);
++        asking.new_group_request = Some(9);
++        assert!(wants(&asking, &created));
++        asking.new_group_request = Some(8);
++        assert!(!wants(&asking, &created));
++    }
++
++    #[test]
++    fn what_only_the_main_window_asks_for_goes_to_it() {
++        let mut app = app();
++        let account = account();
++        app.dialog = Some(Dialog::CreatePoll("ada".to_owned()));
++        let poll = Event::PollCreated {
++            chat: "ada".to_owned(),
++            error: None,
++        };
++        assert!(!wants(&view(&app, &account, Some("ada")), &poll));
++        app.dialog = Some(Dialog::AddGroupMembers("ada".to_owned()));
++        let added = Event::GroupMembersAdded {
++            chat: "ada".to_owned(),
++            result: Err(crate::group_admin::Failure::Offline),
++        };
++        assert!(!wants(&view(&app, &account, None), &added));
++        app.dialog = Some(Dialog::NewChat);
++        let picture = Event::NewGroupPicture(Err(String::new()));
++        assert!(!wants(&view(&app, &account, None), &picture));
++    }
++
++    #[test]
++    fn an_export_or_a_lookup_goes_to_the_window_that_asked_for_it() {
++        let mut app = app();
++        let account = account();
++        app.dialog = Some(Dialog::NewContact);
++        let ready = Event::ContactReady {
++            request: 4,
++            id: "1@s.whatsapp.net".to_owned(),
++            name: None,
++        };
++        let failed = Event::ContactFailed {
++            request: 4,
++            error: String::new(),
++        };
++        let exported = Event::ChatExportFinished {
++            request: 4,
++            result: Err(String::new()),
++        };
++        // An open dialog is not asking: the main window may have asked.
++        for event in [&ready, &failed, &exported] {
++            assert!(!wants(&view(&app, &account, None), event));
++        }
++        let mut asking = view(&app, &account, None);
++        asking.asked_contact = Some(4);
++        asking.asked_export = Some(4);
++        for event in [&ready, &failed, &exported] {
++            assert!(wants(&asking, event));
++        }
++        asking.asked_contact = Some(3);
++        asking.asked_export = Some(3);
++        for event in [&ready, &failed, &exported] {
++            assert!(!wants(&asking, event));
++        }
++    }
++
++    #[test]
++    fn an_invite_link_is_copied_to_every_window_showing_it() {
++        let mut app = app();
++        let account = account();
++        let link = Event::GroupInviteLink {
++            chat: "group".to_owned(),
++            reset: false,
++            result: Err(crate::group_admin::Failure::Offline),
++        };
++        assert!(!shares(&view(&app, &account, None), &link));
++        app.info_invite = Some(("group".to_owned(), crate::group_admin::LinkState::Loading));
++        assert!(shares(&view(&app, &account, None), &link));
++        assert!(!wants(&view(&app, &account, None), &link));
++        assert!(matches!(
++            copy(&link),
++            Some(Event::GroupInviteLink { chat, reset: false, .. }) if chat == "group"
++        ));
++    }
++
++    #[test]
++    fn receipts_are_copied_to_every_window_showing_them() {
++        let mut app = app();
++        let account = account();
++        let receipts = Event::Receipts(crate::model::MessageReceipts {
++            chat: "group".to_owned(),
++            message: "m".to_owned(),
++            recipients: Vec::new(),
++        });
++        assert!(!shares(&view(&app, &account, None), &receipts));
++        app.receipts_watch = Some(("group".to_owned(), "other".to_owned()));
++        assert!(!shares(&view(&app, &account, None), &receipts));
++        app.receipts_watch = Some(("group".to_owned(), "m".to_owned()));
++        assert!(shares(&view(&app, &account, None), &receipts));
++        assert!(!wants(&view(&app, &account, None), &receipts));
++        assert!(matches!(
++            copy(&receipts),
++            Some(Event::Receipts(copied)) if copied.message == "m"
++        ));
++    }
++
++    #[test]
++    fn a_filed_call_is_told_apart_from_other_messages() {
++        let mut call = crate::archive::tests::message("ada", "c", 1, false);
++        let text = crate::archive::tests::message("ada", "t", 1, false);
++        assert!(!files_a_call(&Event::Messages {
++            chat: "ada".to_owned(),
++            messages: vec![text.clone()],
++            older: false,
++            complete: false,
++        }));
++        call.content = crate::model::Content::Call {
++            video: false,
++            status: crate::model::CallStatus::Missed,
++            duration: 0,
++            group: false,
++            participants: None,
++        };
++        assert!(files_a_call(&Event::Messages {
++            chat: "ada".to_owned(),
++            messages: vec![text, call],
++            older: false,
++            complete: false,
++        }));
++    }
++}
+diff --git a/src/app/windows/labels.rs b/src/app/windows/labels.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..1f8cd16fa8982a1739799ccef6cc60e9bc619045
+--- /dev/null
++++ b/src/app/windows/labels.rs
+@@ -0,0 +1,83 @@
++//! The words of the extra windows. Kept here rather than in the translation
++//! catalogs, which upstream owns, so this edition adds no line to them:
++//! Hebrew here, English for every other language.
++
++use crate::i18n::Locale;
++
++/// The chat row's menu item.
++pub fn open_chat(locale: Locale) -> &'static str {
++    match locale {
++        Locale::Hebrew => "פתיחה בחלון חדש",
++        _ => "Open in new window",
++    }
++}
++
++/// The account switcher's item for the account called `name`.
++pub fn open_account(locale: Locale, name: &str) -> String {
++    match locale {
++        Locale::Hebrew => format!("פתיחת {name} בחלון חדש"),
++        _ => format!("Open {name} in new window"),
++    }
++}
++
++/// Said when a window cannot be opened.
++pub fn open_failed(locale: Locale) -> &'static str {
++    match locale {
++        Locale::Hebrew => "לא ניתן לפתוח חלון חדש",
++        _ => "Could not open a new window",
++    }
++}
++
++/// Said in an extra window for what only the main window does.
++pub fn main_only(locale: Locale) -> &'static str {
++    match locale {
++        Locale::Hebrew => {
++            "אפשר לעשות את זה רק בחלון הראשי. כדי לעשות את זה שם, סגרו קודם את החלון הזה"
++        }
++        _ => "Only the main window can do this. To do it there, close this window first",
++    }
++}
++
++/// An extra window's title, after what it shows.
++pub fn title(shows: &str) -> String {
++    if shows.is_empty() {
++        "ZapFast".to_owned()
++    } else {
++        format!("{shows} – ZapFast")
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn hebrew_and_the_english_fallback() {
++        assert_eq!(open_chat(Locale::Hebrew), "פתיחה בחלון חדש");
++        assert_eq!(open_chat(Locale::English), "Open in new window");
++        assert_eq!(
++            open_account(Locale::Hebrew, "עבודה"),
++            "פתיחת עבודה בחלון חדש"
++        );
++        assert_eq!(
++            open_account(Locale::English, "Work"),
++            "Open Work in new window"
++        );
++        assert_eq!(open_failed(Locale::Hebrew), "לא ניתן לפתוח חלון חדש");
++        assert_eq!(open_failed(Locale::English), "Could not open a new window");
++        assert_eq!(
++            main_only(Locale::Hebrew),
++            "אפשר לעשות את זה רק בחלון הראשי. כדי לעשות את זה שם, סגרו קודם את החלון הזה"
++        );
++        assert_eq!(
++            main_only(Locale::English),
++            "Only the main window can do this. To do it there, close this window first"
++        );
++    }
++
++    #[test]
++    fn a_title_names_what_the_window_shows() {
++        assert_eq!(title("Ada"), "Ada – ZapFast");
++        assert_eq!(title(""), "ZapFast");
++    }
++}
+diff --git a/src/app/windows/mod.rs b/src/app/windows/mod.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..f548a8068a1f3c8447c1cfba058f62869970553e
+--- /dev/null
++++ b/src/app/windows/mod.rs
+@@ -0,0 +1,32 @@
++//! Extra windows: a chat, or another account, in a window of its own.
++//!
++//! Upstream plans multiple windows (#578). Until it has them, this edition
++//! adds them in modules of its own, entered from one-line hooks, so merging
++//! upstream stays easy. Seven modules decide, purely: [`policy`] which
++//! window opens, closes or comes forward, [`actions`] where an action taken
++//! in a window is carried out, [`events`] which window an account's event
++//! answers, [`pictures`] which window remembers what about a staged
++//! picture, [`prefs`] which settings a window keeps for itself, [`presence`]
++//! when an account's worker hears that someone looks at it, and
++//! [`receipts`] which group message's receipts it follows. [`labels`] words
++//! what the windows say, and [`shell`] runs the windows.
++//!
++//! The hooks: `ui` in the binary's frame, `logic` in its every pass and
++//! `close_all` before it saves on quitting; `chat_menu` in the chat row's
++//! menu and `account_menu` in the account switcher; and in `App`, `claim`
++//! as an event is applied, `redirect` as an action is, `elsewhere` as a
++//! chat opens, `restoring` as the main window turns to an account and
++//! `locking` as it locks.
++
++mod actions;
++mod events;
++mod labels;
++mod pictures;
++mod policy;
++mod prefs;
++mod presence;
++mod receipts;
++mod shell;
++
++pub(crate) use shell::{account_menu, chat_menu, claim, elsewhere, locking, redirect, restoring};
++pub use shell::{close_all, logic, ui};
+diff --git a/src/app/windows/pictures.rs b/src/app/windows/pictures.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..01d1d9db9fcc9e923ee9fbb5d88cf14be1e682a5
+--- /dev/null
++++ b/src/app/windows/pictures.rs
+@@ -0,0 +1,69 @@
++//! Where what is remembered about a staged picture belongs. Pure.
++//!
++//! Each window remembers, beside its composer, things about the pictures
++//! staged there: the original of one cropped before, an edit being saved,
++//! an edit not kept yet. A draft moves between windows as its chat opens in
++//! one and is left in another, and what is remembered about its pictures
++//! moves with it. Left behind, it would let the window the draft went to
++//! send a picture as it was before its edit.
++
++use std::collections::HashMap;
++use std::hash::Hash;
++
++/// Gives `here` the entries for what is staged in it, from `there`, and
++/// gives `there` every other entry of `here`: they are about drafts parked
++/// with their chats, which the main window keeps.
++pub fn settle<K: Copy + Eq + Hash, V>(
++    here: &mut HashMap<K, V>,
++    there: &mut HashMap<K, V>,
++    staged: &[K],
++) {
++    let leaving: Vec<K> = here
++        .keys()
++        .filter(|id| !staged.contains(*id))
++        .copied()
++        .collect();
++    for id in leaving {
++        if let Some(value) = here.remove(&id) {
++            there.insert(id, value);
++        }
++    }
++    for id in staged {
++        if let Some(value) = there.remove(id) {
++            // What `here` has is newer: the picture is staged there.
++            here.entry(*id).or_insert(value);
++        }
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn what_is_staged_comes_here_and_the_rest_goes() {
++        let mut here = HashMap::from([(1, "here"), (2, "parked")]);
++        let mut there = HashMap::from([(3, "staged here now"), (4, "elsewhere")]);
++        settle(&mut here, &mut there, &[1, 3]);
++        assert_eq!(here, HashMap::from([(1, "here"), (3, "staged here now")]));
++        assert_eq!(there, HashMap::from([(2, "parked"), (4, "elsewhere")]));
++    }
++
++    #[test]
++    fn nothing_staged_gives_everything_back() {
++        let mut here = HashMap::from([(1, 'a'), (2, 'b')]);
++        let mut there = HashMap::new();
++        settle(&mut here, &mut there, &[]);
++        assert!(here.is_empty());
++        assert_eq!(there.len(), 2);
++    }
++
++    #[test]
++    fn an_entry_staged_here_stays_rather_than_an_older_one() {
++        let mut here = HashMap::from([(1, "new")]);
++        let mut there = HashMap::from([(1, "old")]);
++        settle(&mut here, &mut there, &[1]);
++        assert_eq!(here, HashMap::from([(1, "new")]));
++        assert!(there.is_empty());
++    }
++}
+diff --git a/src/app/windows/policy.rs b/src/app/windows/policy.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..4dfe7996eb217c42f40bd735d00ca58ce2fc475b
+--- /dev/null
++++ b/src/app/windows/policy.rs
+@@ -0,0 +1,431 @@
++//! Which extra windows to open, bring forward or close. Pure: it reads what
++//! the main window and the extra windows show, and returns decisions for
++//! [`super::shell`] to carry out.
++
++use crate::model::{AccountId, ChatId};
++
++/// One extra window, for the life of the process.
++pub type WindowId = u64;
++
++/// What an extra window was opened for.
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub enum Kind {
++    /// One chat, in a window narrow enough to show the conversation alone.
++    Chat,
++    /// A whole account, chat list and all, beside the one the main window
++    /// shows.
++    Account,
++}
++
++/// Asked for from a menu, or by a window that opened a chat shown elsewhere.
++#[derive(Clone, Debug, PartialEq, Eq)]
++pub enum Request {
++    Chat {
++        account: AccountId,
++        chat: ChatId,
++    },
++    Account(AccountId),
++    /// Bring forward the window that shows a chat.
++    Focus(Holder),
++}
++
++/// What the main window shows.
++#[derive(Clone, Debug, Default, PartialEq, Eq)]
++pub struct Main {
++    pub accounts: Vec<AccountId>,
++    pub active: Option<AccountId>,
++    pub open_chat: Option<ChatId>,
++    /// Behind the app lock or put away in the tray: nobody reads there, and
++    /// the lock covers every window.
++    pub away: bool,
++}
++
++/// One extra window as it is now.
++#[derive(Clone, Debug, PartialEq, Eq)]
++pub struct Window {
++    pub id: WindowId,
++    pub kind: Kind,
++    pub account: AccountId,
++    /// The chat on screen, which the reader may have changed since.
++    pub chat: Option<ChatId>,
++}
++
++/// Where a chat on screen is.
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub enum Holder {
++    Main,
++    Window(WindowId),
++}
++
++#[derive(Clone, Debug, PartialEq, Eq)]
++pub enum Decision {
++    /// A new window. `take_from` closes the chat where it is open first:
++    /// each window has a composer of its own, and two composers on one chat
++    /// would each keep a different draft.
++    Open {
++        kind: Kind,
++        account: AccountId,
++        chat: Option<ChatId>,
++        take_from: Option<Holder>,
++    },
++    Focus(WindowId),
++    FocusMain,
++    Ignore,
++}
++
++/// A chat on screen, and where.
++#[derive(Clone, Debug, PartialEq, Eq)]
++pub struct Held {
++    pub holder: Holder,
++    pub account: AccountId,
++    pub chat: ChatId,
++}
++
++/// The size a new window opens at, in points.
++pub fn size(kind: Kind) -> [f32; 2] {
++    match kind {
++        // Under the conversation-only width, so it shows no chat list.
++        Kind::Chat => [480.0, 720.0],
++        Kind::Account => [1000.0, 720.0],
++    }
++}
++
++pub fn decide(request: &Request, main: &Main, windows: &[Window]) -> Decision {
++    if main.away {
++        return Decision::Ignore;
++    }
++    match request {
++        Request::Chat { account, chat } => {
++            if !main.accounts.contains(account) {
++                return Decision::Ignore;
++            }
++            let shows =
++                |window: &&Window| &window.account == account && window.chat.as_ref() == Some(chat);
++            if let Some(window) = windows
++                .iter()
++                .filter(shows)
++                .find(|window| window.kind == Kind::Chat)
++            {
++                return Decision::Focus(window.id);
++            }
++            let take_from =
++                if main.active.as_ref() == Some(account) && main.open_chat.as_ref() == Some(chat) {
++                    Some(Holder::Main)
++                } else {
++                    windows
++                        .iter()
++                        .find(shows)
++                        .map(|window| Holder::Window(window.id))
++                };
++            Decision::Open {
++                kind: Kind::Chat,
++                account: account.clone(),
++                chat: Some(chat.clone()),
++                take_from,
++            }
++        }
++        Request::Focus(Holder::Main) => Decision::FocusMain,
++        Request::Focus(Holder::Window(id)) => {
++            if windows.iter().any(|window| window.id == *id) {
++                Decision::Focus(*id)
++            } else {
++                Decision::Ignore
++            }
++        }
++        Request::Account(account) => {
++            if !main.accounts.contains(account) || main.active.as_ref() == Some(account) {
++                return Decision::Ignore;
++            }
++            match windows
++                .iter()
++                .find(|window| window.kind == Kind::Account && &window.account == account)
++            {
++                Some(window) => Decision::Focus(window.id),
++                None => Decision::Open {
++                    kind: Kind::Account,
++                    account: account.clone(),
++                    chat: None,
++                    take_from: None,
++                },
++            }
++        }
++    }
++}
++
++/// Where else than `me` the chat is on screen. A chat is open in one
++/// window at a time, since each window keeps its own composer for it:
++/// opening it in a second one brings the first forward instead.
++pub fn holder(held: &[Held], me: Holder, account: &AccountId, chat: &str) -> Option<Holder> {
++    held.iter()
++        .find(|held| held.holder != me && &held.account == account && held.chat == chat)
++        .map(|held| held.holder)
++}
++
++/// The windows to close now, in the order given.
++///
++/// A window goes when its account is gone, when the main window is away,
++/// when the main window turns to the account it shows whole, and when a
++/// chat it shows is opened elsewhere: in the main window, or in a window
++/// before it in `windows`.
++pub fn stale(main: &Main, windows: &[Window]) -> Vec<WindowId> {
++    windows
++        .iter()
++        .enumerate()
++        .filter(|(index, window)| {
++            let on_main = main.active.as_ref() == Some(&window.account);
++            let same_chat = |chat: &Option<ChatId>| window.chat.is_some() && &window.chat == chat;
++            main.away
++                || !main.accounts.contains(&window.account)
++                || (window.kind == Kind::Account && on_main)
++                || (on_main && same_chat(&main.open_chat))
++                || windows[..*index]
++                    .iter()
++                    .any(|earlier| earlier.account == window.account && same_chat(&earlier.chat))
++        })
++        .map(|(_, window)| window.id)
++        .collect()
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    fn id(value: &str) -> AccountId {
++        AccountId(value.to_owned())
++    }
++
++    fn screen() -> Main {
++        Main {
++            accounts: vec![id("1"), id("2")],
++            active: Some(id("1")),
++            open_chat: Some("ada".to_owned()),
++            away: false,
++        }
++    }
++
++    fn window(id_: WindowId, kind: Kind, account: &str, chat: Option<&str>) -> Window {
++        Window {
++            id: id_,
++            kind,
++            account: id(account),
++            chat: chat.map(str::to_owned),
++        }
++    }
++
++    fn chat(account: &str, chat: &str) -> Request {
++        Request::Chat {
++            account: id(account),
++            chat: chat.to_owned(),
++        }
++    }
++
++    #[test]
++    fn a_chat_open_in_the_main_window_moves_to_the_new_one() {
++        assert_eq!(
++            decide(&chat("1", "ada"), &screen(), &[]),
++            Decision::Open {
++                kind: Kind::Chat,
++                account: id("1"),
++                chat: Some("ada".to_owned()),
++                take_from: Some(Holder::Main),
++            }
++        );
++    }
++
++    #[test]
++    fn another_chat_opens_without_touching_the_main_window() {
++        assert_eq!(
++            decide(&chat("1", "bob"), &screen(), &[]),
++            Decision::Open {
++                kind: Kind::Chat,
++                account: id("1"),
++                chat: Some("bob".to_owned()),
++                take_from: None,
++            }
++        );
++    }
++
++    #[test]
++    fn the_same_chat_id_on_another_account_is_another_chat() {
++        let decision = decide(&chat("2", "ada"), &screen(), &[]);
++        assert!(matches!(
++            decision,
++            Decision::Open {
++                take_from: None,
++                ..
++            }
++        ));
++    }
++
++    #[test]
++    fn a_chat_with_a_window_of_its_own_brings_it_forward() {
++        let windows = [window(4, Kind::Chat, "1", Some("bob"))];
++        assert_eq!(
++            decide(&chat("1", "bob"), &screen(), &windows),
++            Decision::Focus(4)
++        );
++    }
++
++    #[test]
++    fn a_chat_open_in_an_account_window_moves_out_of_it() {
++        let windows = [window(4, Kind::Account, "2", Some("bob"))];
++        assert_eq!(
++            decide(&chat("2", "bob"), &screen(), &windows),
++            Decision::Open {
++                kind: Kind::Chat,
++                account: id("2"),
++                chat: Some("bob".to_owned()),
++                take_from: Some(Holder::Window(4)),
++            }
++        );
++    }
++
++    #[test]
++    fn an_account_opens_once() {
++        assert_eq!(
++            decide(&Request::Account(id("2")), &screen(), &[]),
++            Decision::Open {
++                kind: Kind::Account,
++                account: id("2"),
++                chat: None,
++                take_from: None,
++            }
++        );
++        let windows = [window(7, Kind::Account, "2", None)];
++        assert_eq!(
++            decide(&Request::Account(id("2")), &screen(), &windows),
++            Decision::Focus(7)
++        );
++    }
++
++    #[test]
++    fn the_account_on_the_main_window_and_unknown_ones_open_nothing() {
++        assert_eq!(
++            decide(&Request::Account(id("1")), &screen(), &[]),
++            Decision::Ignore
++        );
++        assert_eq!(
++            decide(&Request::Account(id("9")), &screen(), &[]),
++            Decision::Ignore
++        );
++        assert_eq!(decide(&chat("9", "ada"), &screen(), &[]), Decision::Ignore);
++    }
++
++    #[test]
++    fn nothing_opens_while_the_main_window_is_away() {
++        let away = Main {
++            away: true,
++            ..screen()
++        };
++        assert_eq!(decide(&chat("1", "bob"), &away, &[]), Decision::Ignore);
++    }
++
++    #[test]
++    fn every_window_closes_while_the_main_window_is_away() {
++        let away = Main {
++            away: true,
++            ..screen()
++        };
++        let windows = [
++            window(1, Kind::Chat, "1", Some("bob")),
++            window(2, Kind::Account, "2", None),
++        ];
++        assert_eq!(stale(&away, &windows), vec![1, 2]);
++    }
++
++    #[test]
++    fn a_window_closes_when_its_account_is_gone() {
++        let windows = [window(1, Kind::Chat, "3", Some("bob"))];
++        assert_eq!(stale(&screen(), &windows), vec![1]);
++    }
++
++    #[test]
++    fn an_account_window_closes_when_the_main_window_turns_to_its_account() {
++        let windows = [window(1, Kind::Account, "1", None)];
++        assert_eq!(stale(&screen(), &windows), vec![1]);
++        let windows = [window(1, Kind::Account, "2", None)];
++        assert!(stale(&screen(), &windows).is_empty());
++    }
++
++    #[test]
++    fn a_chat_window_closes_when_the_main_window_opens_its_chat() {
++        let windows = [
++            window(1, Kind::Chat, "1", Some("ada")),
++            window(2, Kind::Chat, "1", Some("bob")),
++            window(3, Kind::Chat, "2", Some("ada")),
++        ];
++        assert_eq!(stale(&screen(), &windows), vec![1]);
++    }
++
++    #[test]
++    fn the_later_of_two_windows_on_one_chat_closes() {
++        let windows = [
++            window(1, Kind::Account, "2", Some("bob")),
++            window(2, Kind::Chat, "2", Some("bob")),
++        ];
++        assert_eq!(stale(&screen(), &windows), vec![2]);
++    }
++
++    #[test]
++    fn windows_with_no_chat_open_never_clash() {
++        let windows = [
++            window(1, Kind::Chat, "1", None),
++            window(2, Kind::Chat, "1", None),
++        ];
++        let no_chat = Main {
++            open_chat: None,
++            ..screen()
++        };
++        assert!(stale(&no_chat, &windows).is_empty());
++    }
++
++    #[test]
++    fn a_chat_shown_elsewhere_is_found_there_and_not_here() {
++        let held = [
++            Held {
++                holder: Holder::Main,
++                account: id("1"),
++                chat: "ada".to_owned(),
++            },
++            Held {
++                holder: Holder::Window(3),
++                account: id("1"),
++                chat: "bob".to_owned(),
++            },
++        ];
++        assert_eq!(
++            holder(&held, Holder::Window(3), &id("1"), "ada"),
++            Some(Holder::Main)
++        );
++        assert_eq!(
++            holder(&held, Holder::Main, &id("1"), "bob"),
++            Some(Holder::Window(3))
++        );
++        assert_eq!(holder(&held, Holder::Main, &id("1"), "ada"), None);
++        assert_eq!(holder(&held, Holder::Window(3), &id("1"), "bob"), None);
++        assert_eq!(holder(&held, Holder::Window(3), &id("2"), "ada"), None);
++    }
++
++    #[test]
++    fn bringing_a_window_forward() {
++        let windows = [window(4, Kind::Chat, "1", Some("bob"))];
++        assert_eq!(
++            decide(&Request::Focus(Holder::Window(4)), &screen(), &windows),
++            Decision::Focus(4)
++        );
++        assert_eq!(
++            decide(&Request::Focus(Holder::Window(5)), &screen(), &windows),
++            Decision::Ignore
++        );
++        assert_eq!(
++            decide(&Request::Focus(Holder::Main), &screen(), &windows),
++            Decision::FocusMain
++        );
++    }
++
++    #[test]
++    fn a_chat_window_is_narrow_and_an_account_window_wide() {
++        assert!(size(Kind::Chat)[0] < crate::ui::NARROW_WIDTH);
++        assert!(size(Kind::Account)[0] > crate::ui::NARROW_WIDTH);
++    }
++}
+diff --git a/src/app/windows/prefs.rs b/src/app/windows/prefs.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..f1ec9d5fbee09354cae29a2b43f8b0f9cf99d5c7
+--- /dev/null
++++ b/src/app/windows/prefs.rs
+@@ -0,0 +1,97 @@
++//! Which of the settings each window keeps for itself. Pure.
++//!
++//! The settings are the app's: an extra window runs with the main window's,
++//! and what it changes in them (a code for the locked chats, the emoji used
++//! last) goes back to the main window, which saves them. Where a window
++//! sits and how wide its panes are stay its own, and what the main window
++//! alone writes (the update check, the app lock, the themes it read) stays
++//! the main window's.
++
++use crate::settings::Settings;
++
++/// The settings a window runs with: the main window's, with the window's
++/// own place and panes, and no update check, which the main window alone
++/// makes.
++pub fn for_window(main: &Settings, window: &Settings) -> Settings {
++    let mut settings = main.clone();
++    keep_layout(&mut settings, window);
++    settings.check_for_updates = false;
++    settings
++}
++
++/// The main window's settings, with what a window changed in them.
++pub fn for_main(main: &Settings, window: &Settings) -> Settings {
++    let mut settings = window.clone();
++    keep_layout(&mut settings, main);
++    settings.check_for_updates = main.check_for_updates;
++    settings.app_lock_hash = main.app_lock_hash.clone();
++    settings.last_chat = main.last_chat.clone();
++    settings.custom_theme_cache = main.custom_theme_cache.clone();
++    settings.system_theme_cache = main.system_theme_cache.clone();
++    settings.messages_theme = main.messages_theme;
++    settings.theme_written = main.theme_written.clone();
++    settings
++}
++
++fn keep_layout(settings: &mut Settings, from: &Settings) {
++    settings.sidebar_width = from.sidebar_width;
++    settings.search_pane_width = from.search_pane_width;
++    settings.info_pane_width = from.info_pane_width;
++    settings.window_width = from.window_width;
++    settings.window_height = from.window_height;
++    settings.window_x = from.window_x;
++    settings.window_y = from.window_y;
++    settings.window_maximized = from.window_maximized;
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn a_window_runs_with_the_main_window_s_settings_and_its_own_panes() {
++        let main = Settings {
++            enter_sends: !Settings::default().enter_sends,
++            check_for_updates: true,
++            sidebar_width: 300.0,
++            ..Settings::default()
++        };
++        let window = Settings {
++            sidebar_width: 200.0,
++            ..Settings::default()
++        };
++        let given = for_window(&main, &window);
++        assert_eq!(given.enter_sends, main.enter_sends);
++        assert!(!given.check_for_updates);
++        assert_eq!(given.sidebar_width, 200.0);
++    }
++
++    #[test]
++    fn what_a_window_changed_goes_back_without_its_panes_or_the_lock() {
++        let main = Settings {
++            check_for_updates: true,
++            app_lock_hash: Some("hash".to_owned()),
++            sidebar_width: 300.0,
++            ..Settings::default()
++        };
++        let mut window = for_window(&main, &main);
++        window.chat_lock_code_hash = Some("code".to_owned());
++        window.sidebar_width = 200.0;
++        window.app_lock_hash = None;
++        let back = for_main(&main, &window);
++        assert_eq!(back.chat_lock_code_hash.as_deref(), Some("code"));
++        assert!(back.check_for_updates);
++        assert_eq!(back.app_lock_hash.as_deref(), Some("hash"));
++        assert_eq!(back.sidebar_width, 300.0);
++    }
++
++    #[test]
++    fn a_window_that_changed_nothing_gives_back_the_same_settings() {
++        let main = Settings {
++            check_for_updates: true,
++            ..Settings::default()
++        };
++        let window = for_window(&main, &main);
++        assert_eq!(for_main(&main, &window), main);
++    }
++}
+diff --git a/src/app/windows/presence.rs b/src/app/windows/presence.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..b14173e9f94505821c28cdbb8333a2b32d7c3817
+--- /dev/null
++++ b/src/app/windows/presence.rs
+@@ -0,0 +1,71 @@
++//! Whether an account's worker hears that someone is looking at it. Pure.
++//!
++//! The main window tells each account's worker whether the person is in
++//! front of it, and only when that changes: for the account it shows, as
++//! its own window has the keyboard. An extra window with the keyboard shows
++//! its account too. What the main window last told is kept apart from what
++//! the worker last heard, so the main window does not tell the opposite of
++//! a window in every frame.
++
++/// What was told about one account.
++#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
++pub struct Told {
++    /// What the main window told last, as it records it.
++    main: Option<bool>,
++    /// What the worker heard last, from either.
++    worker: Option<bool>,
++}
++
++/// What to tell the worker now, if anything. `main` is what the main window
++/// records having told it; `window`, whether an extra window showing the
++/// account has the person in front of it. Nothing before the main window
++/// has told anything.
++pub fn tell(told: &mut Told, main: Option<bool>, window: bool) -> Option<bool> {
++    if told.main != main {
++        // The main window has just told it so itself.
++        told.main = main;
++        told.worker = main;
++    }
++    let online = main? || window;
++    if told.worker == Some(online) {
++        return None;
++    }
++    told.worker = Some(online);
++    Some(online)
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn the_main_window_tells_alone_while_no_window_looks() {
++        let mut told = Told::default();
++        assert_eq!(tell(&mut told, None, true), None);
++        assert_eq!(tell(&mut told, Some(true), false), None);
++        assert_eq!(tell(&mut told, Some(false), false), None);
++    }
++
++    #[test]
++    fn a_window_with_the_keyboard_keeps_its_account_online() {
++        let mut told = Told::default();
++        // The main window lost the keyboard to the window and told offline.
++        assert_eq!(tell(&mut told, Some(false), true), Some(true));
++        // Nothing changes from frame to frame.
++        assert_eq!(tell(&mut told, Some(false), true), None);
++        assert_eq!(tell(&mut told, Some(false), true), None);
++        // The window lost the keyboard too.
++        assert_eq!(tell(&mut told, Some(false), false), Some(false));
++        assert_eq!(tell(&mut told, Some(false), false), None);
++    }
++
++    #[test]
++    fn what_the_main_window_tells_since_counts_as_heard() {
++        let mut told = Told::default();
++        assert_eq!(tell(&mut told, Some(false), true), Some(true));
++        // The main window took the keyboard back and told online itself.
++        assert_eq!(tell(&mut told, Some(true), false), None);
++        // And lost it to nobody.
++        assert_eq!(tell(&mut told, Some(false), false), None);
++    }
++}
+diff --git a/src/app/windows/receipts.rs b/src/app/windows/receipts.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..d2cdd6367a6ad56461a26648ec878403a1a1d757
+--- /dev/null
++++ b/src/app/windows/receipts.rs
+@@ -0,0 +1,131 @@
++//! Which group message's receipts an account's worker follows. Pure.
++//!
++//! The worker follows the receipts of one message at a time: the group
++//! message whose "Message info" is open. Every window can open one, so the
++//! one opened last is followed, and once it closes, the one opened before
++//! it. The main window tells the worker itself whenever its own changes;
++//! what it told counts as heard.
++
++use crate::model::{ChatId, ChatKind, Dialog};
++
++/// A group message: its chat, and its id.
++pub type Watch = (ChatId, String);
++
++/// The group message whose receipts a window shows: the one its "Message
++/// info" is open on, as [`crate::app::App`] reads it.
++pub fn wanted(dialog: Option<&Dialog>) -> Option<Watch> {
++    match dialog {
++        Some(Dialog::MessageInfo { chat, message })
++            if ChatKind::from_id(chat) == ChatKind::Group =>
++        {
++            Some((chat.clone(), message.clone()))
++        }
++        _ => None,
++    }
++}
++
++/// What the main window told an account's worker, seen now on `now`, an
++/// account and what the main window follows there, after `before`. It tells
++/// whenever what it follows changes; turning to another account forgets
++/// what it followed without telling.
++pub fn main_told<A: Clone + PartialEq, W: Clone + PartialEq>(
++    before: Option<&(A, Option<W>)>,
++    now: &(A, Option<W>),
++) -> Option<(A, Option<W>)> {
++    if before == Some(now) {
++        return None;
++    }
++    let same = before.is_some_and(|(account, _)| *account == now.0);
++    (same || now.1.is_some()).then(|| now.clone())
++}
++
++/// The newest of what is wanted, each with when it was opened.
++pub fn newest<W>(wanted: &[(u64, W)]) -> Option<&(u64, W)> {
++    wanted.iter().max_by_key(|(since, _)| *since)
++}
++
++/// What to tell the worker now, if anything, for it to follow `wanted`.
++/// `fresh`: what is wanted was just opened, and needs the worker's first
++/// answer even if the worker follows it already, since it answers only as
++/// it is told.
++pub fn tell<W: Clone + PartialEq>(
++    heard: &mut Option<W>,
++    wanted: Option<W>,
++    fresh: bool,
++) -> Option<Option<W>> {
++    if *heard == wanted && !(fresh && wanted.is_some()) {
++        return None;
++    }
++    heard.clone_from(&wanted);
++    Some(wanted)
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn a_group_message_s_info_wants_its_receipts() {
++        let info = |chat: &str| Dialog::MessageInfo {
++            chat: chat.to_owned(),
++            message: "m".to_owned(),
++        };
++        assert_eq!(
++            wanted(Some(&info("1@g.us"))),
++            Some(("1@g.us".to_owned(), "m".to_owned()))
++        );
++        assert_eq!(wanted(Some(&info("1@s.whatsapp.net"))), None);
++        assert_eq!(wanted(Some(&Dialog::NewChat)), None);
++        assert_eq!(wanted(None), None);
++    }
++
++    #[test]
++    fn the_main_window_tells_as_what_it_follows_changes() {
++        let seen = |account: &'static str, watch: Option<&'static str>| (account, watch);
++        assert_eq!(main_told(None, &seen("a", None)), None);
++        assert_eq!(
++            main_told(None, &seen("a", Some("m"))),
++            Some(seen("a", Some("m")))
++        );
++        assert_eq!(
++            main_told(Some(&seen("a", Some("m"))), &seen("a", Some("m"))),
++            None
++        );
++        assert_eq!(
++            main_told(Some(&seen("a", Some("m"))), &seen("a", None)),
++            Some(seen("a", None))
++        );
++        // Turning to another account: the last one's worker was not told.
++        assert_eq!(
++            main_told(Some(&seen("a", Some("m"))), &seen("b", None)),
++            None
++        );
++        assert_eq!(
++            main_told(Some(&seen("a", Some("m"))), &seen("b", Some("n"))),
++            Some(seen("b", Some("n")))
++        );
++    }
++
++    #[test]
++    fn the_one_opened_last_is_followed() {
++        assert_eq!(newest::<&str>(&[]), None);
++        assert_eq!(newest(&[(3, "a"), (5, "b"), (4, "c")]), Some(&(5, "b")));
++    }
++
++    #[test]
++    fn the_worker_hears_what_it_should_follow_once() {
++        let mut heard = None;
++        assert_eq!(tell(&mut heard, Some("a"), false), Some(Some("a")));
++        assert_eq!(tell(&mut heard, Some("a"), false), None);
++        assert_eq!(tell(&mut heard, None, false), Some(None));
++        assert_eq!(tell(&mut heard, None, false), None);
++        assert_eq!(tell(&mut heard, None, true), None);
++    }
++
++    #[test]
++    fn a_message_just_opened_again_is_asked_for_again() {
++        let mut heard = Some("m");
++        assert_eq!(tell(&mut heard, Some("m"), true), Some(Some("m")));
++        assert_eq!(heard, Some("m"));
++    }
++}
+diff --git a/src/app/windows/shell.rs b/src/app/windows/shell.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..e446a9e72eafc5c2569557c257556d72c03412d1
+--- /dev/null
++++ b/src/app/windows/shell.rs
+@@ -0,0 +1,1235 @@
++//! Runs the extra windows. Each one is a second [`App`], drawn in an egui
++//! viewport of its own. The account it shows stays in the main window's
++//! list, where the roster, the tray and the events go on finding it, and is
++//! lent to the window for the length of the window's frame.
++
++use std::cell::{Cell, RefCell};
++use std::collections::{HashMap, HashSet};
++use std::path::PathBuf;
++use std::time::Instant;
++
++use super::actions::{self, Route};
++use super::events::{self, Gone, View};
++use super::policy::{self, Decision, Held, Holder, Kind, Request, Window, WindowId};
++use super::receipts::{self, Watch};
++use super::{labels, pictures, prefs, presence};
++use crate::account::Account;
++use crate::app::{App, AttachmentId};
++use crate::backend::{Command, Event};
++use crate::model::{AccountId, Action, Chat, ChatId, Message, Page, PollDraft};
++use crate::paths::AppDirs;
++use crate::settings::{AccountRoster, AccountSettings};
++use crate::theme::Icon;
++
++thread_local! {
++    // Here rather than in a field of `App` or of the binary's shell, so this
++    // edition adds no field to a struct of upstream's. eframe draws on one
++    // thread.
++    static WINDOWS: RefCell<Windows> = RefCell::default();
++    // Menus drawn in an extra window ask while `WINDOWS` is taken out to
++    // draw it, so requests wait apart.
++    static REQUESTS: RefCell<Vec<Request>> = const { RefCell::new(Vec::new()) };
++    // The window whose account is lent out right now: the hooks in `App`
++    // learn from it which window they run in. None in the main window.
++    static CURRENT: Cell<Option<WindowId>> = const { Cell::new(None) };
++    // Every chat on screen, for the hooks to look up while `WINDOWS` is
++    // taken out.
++    static HELD: RefCell<Vec<Held>> = const { RefCell::new(Vec::new()) };
++    // What an extra window did that the main window carries out.
++    static FOR_MAIN: RefCell<Vec<(AccountId, Action, Route)>> = const { RefCell::new(Vec::new()) };
++    // What goes to the window showing a chat, from wherever it was asked.
++    static FORWARD: RefCell<Vec<(Holder, AccountId, Action)>> = const { RefCell::new(Vec::new()) };
++}
++
++/// After the main window's frame: opens what the menus asked for, closes
++/// what no longer belongs, and draws every extra window.
++pub fn ui(main: &mut App, ui: &egui::Ui) {
++    let ctx = ui.ctx().clone();
++    let mut windows = WINDOWS.take();
++    let passed_on = windows.frame(main, &ctx);
++    WINDOWS.set(windows);
++    // With the windows back in place, so the hooks this runs see them.
++    hand_on(main, passed_on, &ctx);
++    hand_to_main(main, &ctx);
++    // Asked for from an extra window, while it was drawn.
++    if REQUESTS.with_borrow(|requests| !requests.is_empty())
++        || FORWARD.with_borrow(|forward| !forward.is_empty())
++    {
++        ctx.request_repaint();
++    }
++}
++
++/// Before the app saves on quitting: each window's draft goes back to its
++/// chat.
++pub fn close_all(main: &mut App) {
++    let mut windows = WINDOWS.take();
++    for extra in std::mem::take(&mut windows.open) {
++        extra.close(main);
++    }
++    // No window keeps an account online any longer.
++    windows.tell_presence(main);
++    WINDOWS.set(windows);
++    HELD.set(Vec::new());
++    REQUESTS.set(Vec::new());
++    FORWARD.set(Vec::new());
++}
++
++/// At every pass of the app, drawn or not, after the main window's own
++/// work: a window no one is in front of any longer stops keeping its
++/// account online, though it may not be drawn again for a while.
++pub fn logic(main: &mut App, ctx: &egui::Context) {
++    let mut windows = WINDOWS.take();
++    // What the main window just told its worker in its own work, before
++    // anything in this pass turns it to another account.
++    windows.hear_main(main);
++    windows.away(main, ctx);
++    WINDOWS.set(windows);
++}
++
++/// At the start of [`App::apply_backend_event`]. An event that answers what
++/// an extra window asked for is applied there; `None` then, and the main
++/// window applies nothing. An event that takes a chat or the account away
++/// takes it from the windows first.
++pub(crate) fn claim(main: &mut App, event: Event) -> Option<Event> {
++    if CURRENT.get().is_some() || WINDOWS.with_borrow(|windows| windows.open.is_empty()) {
++        return Some(event);
++    }
++    let mut windows = WINDOWS.take();
++    let event = windows.claim(main, event);
++    WINDOWS.set(windows);
++    event
++}
++
++/// At the start of [`App::open_chat`]. True when another window has the
++/// chat open, which opens it there and comes forward: two composers on one
++/// chat would each keep a different draft.
++pub(crate) fn elsewhere(app: &App, chat: &str) -> bool {
++    let account = &app.account().id;
++    let holder = HELD.with_borrow(|held| policy::holder(held, here(), account, chat));
++    if let Some(holder) = holder {
++        forward(holder, account.clone(), Action::OpenChat(chat.to_owned()));
++    }
++    holder.is_some()
++}
++
++/// At the start of [`App::restore_composer`], as the main window turns to
++/// an account. A window showing that whole account closes first, so its
++/// draft is back among the account's before the main window reads them, and
++/// a chat another window shows stays there.
++pub(crate) fn restoring(main: &mut App) {
++    if CURRENT.get().is_some() || WINDOWS.with_borrow(|windows| windows.open.is_empty()) {
++        return;
++    }
++    let account = main.account().id.clone();
++    let mut windows = WINDOWS.take();
++    let whole: Vec<WindowId> = windows
++        .open
++        .iter()
++        .filter(|extra| extra.kind == Kind::Account && extra.account == account)
++        .map(|extra| extra.id)
++        .collect();
++    windows.close(main, &whole);
++    windows.publish(main);
++    WINDOWS.set(windows);
++    if let Some(open) = main.open_chat.clone()
++        && HELD.with_borrow(|held| policy::holder(held, Holder::Main, &account, &open).is_some())
++    {
++        main.open_chat = None;
++    }
++}
++
++/// At the start of [`App::apply`]. What goes to a place in a chat another
++/// window shows goes there; what an extra window may not do itself goes to
++/// the main window; `None` then.
++pub(crate) fn redirect(app: &mut App, action: Action) -> Option<Action> {
++    let account = app.account().id.clone();
++    if let Some(chat) = actions::goes_into(&action)
++        && let Some(holder) = HELD.with_borrow(|held| policy::holder(held, here(), &account, chat))
++    {
++        forward(holder, account, action);
++        return None;
++    }
++    if CURRENT.get().is_none() {
++        return Some(action);
++    }
++    match actions::route(&action) {
++        Route::Here => Some(action),
++        Route::Drop => None,
++        Route::MainOnly => {
++            app.toast(labels::main_only(app.locale));
++            None
++        }
++        route => {
++            FOR_MAIN.with_borrow_mut(|queued| queued.push((account, action, route)));
++            None
++        }
++    }
++}
++
++/// At the start of [`App::lock_app`]. True in an extra window, which leaves
++/// the lock to the main window. In the main window, what records, plays or
++/// films in every window stops as the lock comes down: a recording kept in
++/// a window could come back with its draft.
++pub(crate) fn locking(app: &mut App) -> bool {
++    if CURRENT.get().is_some() {
++        let account = app.account().id.clone();
++        FOR_MAIN.with_borrow_mut(|queued| {
++            queued.push((account, Action::LockApp, Route::Main { show: false }));
++        });
++        return true;
++    }
++    if app.settings.app_lock_hash.is_none() || app.app_lock.is_locked() {
++        return false;
++    }
++    let mut windows = WINDOWS.take();
++    for extra in &mut windows.open {
++        extra.lend(app, silence);
++    }
++    WINDOWS.set(windows);
++    false
++}
++
++/// The chat row menu's item. Not for a locked chat: its folder is open in
++/// this window only, and a new window would not show it.
++pub(crate) fn chat_menu(app: &App, menu: &mut fastframe_ui::MenuUi<'_>, chat: &Chat) {
++    if chat.locked {
++        return;
++    }
++    if crate::ui::menu::item(
++        menu,
++        Some(Icon::ExternalLink),
++        labels::open_chat(app.locale),
++    ) {
++        ask(Request::Chat {
++            account: app.account().id.clone(),
++            chat: chat.id.clone(),
++        });
++    }
++}
++
++/// The account switcher's items: one for each account the window does not
++/// show.
++pub(crate) fn account_menu(app: &App, ui: &mut egui::Ui) {
++    if app.accounts.len() < 2 {
++        return;
++    }
++    for (index, account) in app.accounts.iter().enumerate() {
++        if index == app.active {
++            continue;
++        }
++        let label = labels::open_account(app.locale, &account.display_label(app.locale));
++        if crate::ui::widgets::menu_item(ui, &app.palette, Some(Icon::ExternalLink), &label) {
++            ask(Request::Account(account.id.clone()));
++            ui.close();
++        }
++    }
++}
++
++fn ask(request: Request) {
++    REQUESTS.with_borrow_mut(|requests| requests.push(request));
++}
++
++fn forward(holder: Holder, account: AccountId, action: Action) {
++    FORWARD.with_borrow_mut(|forward| forward.push((holder, account, action)));
++}
++
++/// The window the hooks run in.
++fn here() -> Holder {
++    CURRENT.get().map_or(Holder::Main, Holder::Window)
++}
++
++/// What the main window shows, for [`policy`].
++fn on_screen(main: &App) -> policy::Main {
++    policy::Main {
++        accounts: main
++            .accounts
++            .iter()
++            .map(|account| account.id.clone())
++            .collect(),
++        active: main
++            .accounts
++            .get(main.active)
++            .map(|account| account.id.clone()),
++        open_chat: main
++            .accounts
++            .get(main.active)
++            .and_then(|account| account.open_chat.clone()),
++        away: main.app_lock.is_locked() || main.window_hidden,
++    }
++}
++
++fn find_chat<'a>(main: &'a App, account: &AccountId, chat: &str) -> Option<&'a Chat> {
++    main.accounts
++        .iter()
++        .find(|held| &held.id == account)
++        .and_then(|held| held.chats.iter().find(|shown| shown.id == chat))
++}
++
++/// Whether a chat can open in a window of its own: it still exists, and is
++/// not locked.
++fn openable(main: &App, account: &AccountId, chat: &str) -> bool {
++    find_chat(main, account, chat).is_some_and(|shown| !shown.locked)
++}
++
++/// Whether what was passed on to another window may still be carried out
++/// there: the chat it opens, or goes into, still exists.
++fn still_there(main: &App, account: &AccountId, action: &Action) -> bool {
++    actions::chat_of(action).is_none_or(|chat| find_chat(main, account, chat).is_some())
++}
++
++/// Takes from the chat list's search what the window may no longer show:
++/// the hits in chats that went, or that were locked while their folder is
++/// shut here.
++fn drop_hidden_hits(app: &mut App) {
++    let folder_open = app.locked_folder_open();
++    let account: &mut Account = app;
++    let Account {
++        chats, search_hits, ..
++    } = account;
++    if search_hits.is_empty() {
++        return;
++    }
++    let shown: HashSet<&str> = chats
++        .iter()
++        .filter(|chat| !chat.locked || folder_open)
++        .map(|chat| chat.id.as_str())
++        .collect();
++    search_hits.retain(|hit| shown.contains(hit.chat.as_str()));
++}
++
++/// After a window had its account: what is remembered about the pictures
++/// staged in it comes to it, and the rest goes to the main window. A draft
++/// opened or left there took its pictures with it, and a picture still
++/// being saved must not be sendable as it was before its edit.
++fn settle_pictures(window: &mut App, main: &mut App) {
++    let staged: Vec<AttachmentId> = window.pending.iter().map(|staged| staged.id).collect();
++    pictures::settle(
++        &mut window.picture_origins,
++        &mut main.picture_origins,
++        &staged,
++    );
++    pictures::settle(
++        &mut window.picture_applying,
++        &mut main.picture_applying,
++        &staged,
++    );
++    pictures::settle(
++        &mut window.picture_unsaved,
++        &mut main.picture_unsaved,
++        &staged,
++    );
++    drop_stale_editor(window);
++}
++
++/// Closes the picture editor, or the wait for it, on a picture no longer
++/// staged here: its draft went with its chat, which was left, locked or
++/// removed. What the editor had not kept is dropped, as cancelling it does.
++fn drop_stale_editor(app: &mut App) {
++    let staged: Vec<AttachmentId> = app.pending.iter().map(|staged| staged.id).collect();
++    let gone = |id: &AttachmentId| !staged.contains(id);
++    if app
++        .picture_edit
++        .as_ref()
++        .is_some_and(|edit| gone(&edit.target))
++    {
++        app.picture_edit = None;
++        app.picture_texture = None;
++    }
++    if app.picture_inspecting.as_ref().is_some_and(gone) {
++        app.picture_inspecting = None;
++    }
++    if app.picture_reopen.as_ref().is_some_and(gone) {
++        app.picture_reopen = None;
++    }
++}
++
++#[derive(Default)]
++struct Windows {
++    open: Vec<Extra>,
++    next: WindowId,
++    /// What each account's worker was told about someone looking at it.
++    presence: HashMap<AccountId, presence::Told>,
++    /// What each account's worker follows the receipts of, as far as it
++    /// was told.
++    receipts: HashMap<AccountId, Option<Watch>>,
++    /// The main window's account and the receipts it followed there, as
++    /// last seen, and when it opened them.
++    main_watch: Option<(AccountId, Option<Watch>)>,
++    main_since: u64,
++    /// Counts what windows opened, to tell which one opened last.
++    clock: u64,
++    /// The windows were drawn since the app's last pass.
++    drawn: bool,
++}
++
++impl Windows {
++    /// What was passed on to the chat the main window shows comes back, to
++    /// be carried out once the windows are in place again.
++    fn frame(&mut self, main: &mut App, ctx: &egui::Context) -> Vec<(AccountId, Action)> {
++        if main.app_lock.is_locked() {
++            // Locking discards every recording; one in a window must not
++            // come back with its draft as the window closes.
++            for extra in &mut self.open {
++                extra.lend(main, silence);
++            }
++        }
++        self.drawn = true;
++        let passed_on = self.serve(main, ctx);
++        let stale = policy::stale(&on_screen(main), &self.views());
++        self.close(main, &stale);
++        let mut closing = Vec::new();
++        let mut index = 0;
++        // By index: each window sees what the ones before it changed.
++        while index < self.open.len() {
++            self.publish(main);
++            let extra = &mut self.open[index];
++            if !extra.show(main, ctx) {
++                closing.push(extra.id);
++            }
++            index += 1;
++        }
++        self.close(main, &closing);
++        self.publish(main);
++        self.follow_receipts(main);
++        self.tell_presence(main);
++        passed_on
++    }
++
++    /// What the main window told its account's worker since it was last
++    /// seen is what that worker follows.
++    fn hear_main(&mut self, main: &App) {
++        let seen = (main.account().id.clone(), main.receipts_watch.clone());
++        if let Some((account, watch)) = receipts::main_told(self.main_watch.as_ref(), &seen) {
++            if watch.is_some() {
++                self.clock += 1;
++                self.main_since = self.clock;
++            }
++            self.receipts.insert(account, watch);
++        }
++        self.main_watch = Some(seen);
++    }
++
++    /// The worker follows one group message's receipts for each account:
++    /// the one whose info was opened last in any of its windows, then the
++    /// one before.
++    fn follow_receipts(&mut self, main: &mut App) {
++        self.hear_main(main);
++        let start = self.clock;
++        for extra in &mut self.open {
++            if extra.watch_seen != extra.app.receipts_watch {
++                extra.watch_seen.clone_from(&extra.app.receipts_watch);
++                self.clock += 1;
++                extra.watch_since = self.clock;
++            }
++        }
++        let main_account = main.account().id.clone();
++        let main_wanted = main
++            .receipts_watch
++            .clone()
++            .map(|watch| (self.main_since, watch));
++        for account in &mut main.accounts {
++            let mut wanted: Vec<(u64, Watch)> = self
++                .open
++                .iter()
++                .filter(|extra| extra.account == account.id)
++                .filter_map(|extra| Some((extra.watch_since, extra.app.receipts_watch.clone()?)))
++                .collect();
++            if account.id == main_account {
++                wanted.extend(main_wanted.clone());
++            }
++            let newest = receipts::newest(&wanted);
++            // Opened in a window in this frame: the main window asks for
++            // its own itself.
++            let fresh = newest.is_some_and(|(since, _)| *since > start);
++            let newest = newest.map(|(_, watch)| watch.clone());
++            let heard = self.receipts.entry(account.id.clone()).or_default();
++            if let Some(watch) = receipts::tell(heard, newest, fresh) {
++                account.backend.send(Command::WatchReceipts(watch));
++            }
++        }
++        self.receipts
++            .retain(|id, _| main.accounts.iter().any(|account| &account.id == id));
++    }
++
++    /// Between the windows' frames: one no longer in front of anyone, or
++    /// no longer drawn at all, is not there for its account's presence.
++    fn away(&mut self, main: &mut App, ctx: &egui::Context) {
++        let drawn = std::mem::take(&mut self.drawn);
++        ctx.input(|input| {
++            for extra in &mut self.open {
++                let unfocused = input
++                    .raw
++                    .viewports
++                    .get(&extra.viewport())
++                    .is_some_and(|info| info.focused == Some(false));
++                if !drawn || unfocused {
++                    extra.present = false;
++                }
++            }
++        });
++        self.tell_presence(main);
++    }
++
++    /// Tells each account's worker that someone is looking at it while a
++    /// window showing it has the keyboard, though the main window does not.
++    fn tell_presence(&mut self, main: &mut App) {
++        let display_off = main.power.conditions().display_off;
++        for account in &mut main.accounts {
++            let window = !display_off
++                && self
++                    .open
++                    .iter()
++                    .any(|extra| extra.account == account.id && extra.present);
++            let told = self.presence.entry(account.id.clone()).or_default();
++            if let Some(online) = presence::tell(told, account.reported_online, window) {
++                account.backend.send(Command::SetOnline(online));
++            }
++        }
++        self.presence
++            .retain(|id, _| main.accounts.iter().any(|account| &account.id == id));
++    }
++
++    /// Opens, and brings forward, what was asked for. What was passed on to
++    /// the chat the main window shows is returned.
++    fn serve(&mut self, main: &mut App, ctx: &egui::Context) -> Vec<(AccountId, Action)> {
++        for request in REQUESTS.take() {
++            match policy::decide(&request, &on_screen(main), &self.views()) {
++                Decision::Open {
++                    kind,
++                    account,
++                    chat,
++                    take_from,
++                } => self.open(main, kind, account, chat, take_from),
++                Decision::Focus(id) => {
++                    if let Some(extra) = self.find(id) {
++                        extra.focus = true;
++                    }
++                }
++                Decision::FocusMain => focus_main(ctx),
++                Decision::Ignore => {}
++            }
++        }
++        // The window showing the chat carries out what was asked for it,
++        // and comes forward. Gone since, nothing carries it out, and nothing
++        // comes forward.
++        let mut passed_on = Vec::new();
++        for (holder, account, action) in FORWARD.take() {
++            match policy::decide(&Request::Focus(holder), &on_screen(main), &self.views()) {
++                Decision::Focus(id) => {
++                    let there = still_there(main, &account, &action);
++                    if let Some(extra) = self.find(id)
++                        && extra.account == account
++                        && there
++                    {
++                        extra.app.actions.push(action);
++                        extra.focus = true;
++                    }
++                }
++                Decision::FocusMain => passed_on.push((account, action)),
++                Decision::Open { .. } | Decision::Ignore => {}
++            }
++        }
++        passed_on
++    }
++
++    fn claim(&mut self, main: &mut App, event: Event) -> Option<Event> {
++        // The event's account: the main window makes it the active one while
++        // it applies that account's events.
++        let account = main.account().id.clone();
++        if let Some(gone) = events::gone(&event) {
++            self.forget(main, &account, &gone);
++        }
++        for extra in &mut self.open {
++            if extra.account == account
++                && events::shares(&extra.view(), &event)
++                && let Some(copy) = events::copy(&event)
++            {
++                extra.apply(main, copy);
++            }
++        }
++        let target = self
++            .open
++            .iter()
++            .position(|extra| extra.account == account && events::wants(&extra.view(), &event));
++        if events::files_a_call(&event) {
++            self.refresh_calls(main, &account, target);
++        }
++        match target {
++            Some(index) => self.open[index].apply(main, event),
++            None => Some(event),
++        }
++    }
++
++    /// A call filed in a chat's history: the Calls page reads its list again,
++    /// once, whichever windows show it. Who applies the event reads it on
++    /// their own page, as the main window always has.
++    fn refresh_calls(&self, main: &mut App, account: &AccountId, target: Option<usize>) {
++        let main_shows = !main.events_hidden && main.page == Page::Calls;
++        let window_shows = self
++            .open
++            .iter()
++            .any(|extra| &extra.account == account && extra.app.page == Page::Calls);
++        let applier_reads = match target {
++            Some(index) => self.open[index].app.page == Page::Calls,
++            None => main_shows,
++        };
++        if (main_shows || window_shows) && !applier_reads {
++            main.backend.send(Command::LoadCallLog);
++        }
++    }
++
++    /// Takes a removed chat, or every chat of an unlinked account, from the
++    /// windows, with their composers: nothing of it is saved again as they
++    /// close. A window kept for one chat closes with it. A window of the
++    /// account that does not show the chat drops what it showed about it: a
++    /// confirmation, its search hits, its info panel.
++    fn forget(&mut self, main: &mut App, account: &AccountId, gone: &Gone) {
++        let mut closing = Vec::new();
++        for extra in &mut self.open {
++            if &extra.account != account {
++                continue;
++            }
++            match gone {
++                Gone::Chat(chat) => {
++                    if extra.own.open_chat.as_ref() != Some(chat) {
++                        extra.lend(main, |app| app.leave_chat(chat));
++                        continue;
++                    }
++                    extra.lend(main, |app| app.forget_chat(chat));
++                    if extra.kind == Kind::Chat {
++                        closing.push(extra.id);
++                    }
++                }
++                Gone::Account => {
++                    extra.lend(main, |app| {
++                        if let Some(open) = app.open_chat.clone() {
++                            app.leave_chat(&open);
++                        }
++                    });
++                    closing.push(extra.id);
++                }
++            }
++        }
++        self.close(main, &closing);
++        HELD.with_borrow_mut(|held| {
++            held.retain(|held| !matches!(held.holder, Holder::Window(id) if closing.contains(&id)));
++        });
++        // Nor is what was passed on carried out on what is gone.
++        FORWARD.with_borrow_mut(|forward| {
++            forward.retain(|(_, of, action)| match gone {
++                Gone::Chat(removed) => {
++                    of != account || actions::chat_of(action) != Some(removed.as_str())
++                }
++                Gone::Account => of != account,
++            });
++        });
++        // Nor does a window open later on what is gone.
++        REQUESTS.with_borrow_mut(|requests| {
++            requests.retain(|request| match (request, gone) {
++                (Request::Chat { account: of, chat }, Gone::Chat(removed)) => {
++                    of != account || chat != removed
++                }
++                (Request::Chat { account: of, .. } | Request::Account(of), Gone::Account) => {
++                    of != account
++                }
++                _ => true,
++            });
++        });
++    }
++
++    /// Every chat on screen, for the hooks. Called between windows, when no
++    /// account is lent out.
++    fn publish(&self, main: &App) {
++        let mut held: Vec<Held> = main
++            .accounts
++            .get(main.active)
++            .and_then(|account| {
++                Some(Held {
++                    holder: Holder::Main,
++                    account: account.id.clone(),
++                    chat: account.open_chat.clone()?,
++                })
++            })
++            .into_iter()
++            .collect();
++        held.extend(self.open.iter().filter_map(|extra| {
++            Some(Held {
++                holder: Holder::Window(extra.id),
++                account: extra.account.clone(),
++                chat: extra.own.open_chat.clone()?,
++            })
++        }));
++        HELD.set(held);
++    }
++
++    fn views(&self) -> Vec<Window> {
++        self.open
++            .iter()
++            .map(|extra| Window {
++                id: extra.id,
++                kind: extra.kind,
++                account: extra.account.clone(),
++                chat: extra.own.open_chat.clone(),
++            })
++            .collect()
++    }
++
++    fn find(&mut self, id: WindowId) -> Option<&mut Extra> {
++        self.open.iter_mut().find(|extra| extra.id == id)
++    }
++
++    fn open(
++        &mut self,
++        main: &mut App,
++        kind: Kind,
++        account: AccountId,
++        chat: Option<ChatId>,
++        take_from: Option<Holder>,
++    ) {
++        // A chat removed or locked since it was asked for stays where it
++        // is: a window opened on it would show nothing.
++        if let Some(chat) = &chat
++            && !openable(main, &account, chat)
++        {
++            return;
++        }
++        // Made before the chat leaves where it is, so a window that cannot
++        // be made takes nothing with it.
++        let Some(mut extra) = self.make(main, kind, account) else {
++            main.toast_error(labels::open_failed(main.locale));
++            return;
++        };
++        if let Some(chat) = chat {
++            // Its draft, and what is remembered about the pictures in it,
++            // go back to the account, and come to the new window as it
++            // opens the chat.
++            match take_from {
++                Some(Holder::Window(id)) => {
++                    if let Some(from) = self.find(id) {
++                        from.lend(main, App::close_open_chat);
++                    }
++                }
++                Some(Holder::Main) => {
++                    main.close_open_chat();
++                    drop_stale_editor(main);
++                }
++                None => {}
++            }
++            self.publish(main);
++            let opened = extra.lend(main, |app| {
++                app.open_chat(chat.clone());
++                app.open_chat.as_deref() == Some(chat.as_str())
++            });
++            if opened != Some(true) {
++                // The window would not open it: it goes back where it was.
++                match take_from {
++                    Some(Holder::Window(id)) => {
++                        if let Some(from) = self.find(id) {
++                            from.lend(main, |app| app.open_chat(chat));
++                        }
++                    }
++                    Some(Holder::Main) => main.open_chat(chat),
++                    None => {}
++                }
++                extra.close(main);
++                self.publish(main);
++                return;
++            }
++        }
++        self.open.push(extra);
++        self.publish(main);
++    }
++
++    fn make(&mut self, main: &App, kind: Kind, account: AccountId) -> Option<Extra> {
++        let root = main.dirs.cache.join("extra-windows");
++        if self.next == 0 {
++            // What a run that ended without closing its windows left.
++            let _ = std::fs::remove_dir_all(&root);
++        }
++        let id = self.next;
++        self.next += 1;
++        // The window's own settings and roster go here, never over the main
++        // window's: it reads them from no file, and what it writes is lost
++        // with it.
++        let dir = root.join(id.to_string());
++        let dirs = AppDirs {
++            config: dir.join("config"),
++            state: dir.join("state"),
++            cache: dir.join("cache"),
++            runtime: dir.join("runtime"),
++        };
++        // Without a password, so the window does not start locked: its first
++        // frame gives it the main window's.
++        let mut settings = prefs::for_window(&main.settings, &main.settings);
++        settings.app_lock_hash = None;
++        // The account the window holds while none is lent to it.
++        let stand_in = [&dirs.config, &dirs.state, &dirs.cache, &dirs.runtime]
++            .into_iter()
++            .try_for_each(std::fs::create_dir_all)
++            .and_then(|()| {
++                Account::detached(
++                    &dirs,
++                    AccountId::first(),
++                    AccountSettings::from_legacy(&settings),
++                )
++            });
++        let stand_in = match stand_in {
++            Ok((account, _)) => account,
++            Err(error) => {
++                log::warn!("could not make the folders of a new window: {error}");
++                let _ = std::fs::remove_dir_all(&dir);
++                return None;
++            }
++        };
++        let roster = AccountRoster {
++            active: stand_in.id.0.clone(),
++            ..AccountRoster::default()
++        };
++        let mut app = App::with_accounts(
++            dirs,
++            settings,
++            roster,
++            vec![stand_in],
++            0,
++            main.waker.clone(),
++        );
++        // What the window numbers (staged files, GIF searches, the info
++        // panel's lists) is answered by number through the main window's
++        // events, so it numbers far from the main window and from every
++        // other window.
++        let base = (id + 1) << 40;
++        app.next_pending_id = base;
++        app.gif_request = base;
++        app.info_media_request = base;
++        Some(Extra {
++            id,
++            kind,
++            account,
++            app: Box::new(app),
++            own: Own::default(),
++            data: egui::util::IdTypeMap::default(),
++            focus: true,
++            present: false,
++            watch_seen: None,
++            watch_since: 0,
++            asked_export: None,
++            asked_contact: None,
++            broken: false,
++            dir,
++        })
++    }
++
++    fn close(&mut self, main: &mut App, ids: &[WindowId]) {
++        if ids.is_empty() {
++            return;
++        }
++        let (closing, kept): (Vec<Extra>, Vec<Extra>) = std::mem::take(&mut self.open)
++            .into_iter()
++            .partition(|extra| ids.contains(&extra.id));
++        self.open = kept;
++        for extra in closing {
++            extra.close(main);
++        }
++    }
++}
++
++/// Carries out in the main window what was passed on to the chat it shows:
++/// while it still shows that account, and the chat is still there.
++fn hand_on(main: &mut App, passed_on: Vec<(AccountId, Action)>, ctx: &egui::Context) {
++    for (account, action) in passed_on {
++        if main.account().id == account && still_there(main, &account, &action) {
++            main.apply(action, ctx);
++            focus_main(ctx);
++        }
++    }
++}
++
++/// Carries out what the extra windows left to the main window.
++fn hand_to_main(main: &mut App, ctx: &egui::Context) {
++    let mut show = false;
++    for (account, action, route) in FOR_MAIN.take() {
++        match route {
++            Route::Main { show: forward } => {
++                main.apply(action, ctx);
++                show |= forward;
++            }
++            Route::MainAs => {
++                if main.account().id != account {
++                    main.apply(Action::SwitchAccount(account.clone()), ctx);
++                    drop_stale_editor(main);
++                }
++                // An account no longer there is not stood in for by another.
++                if main.account().id == account {
++                    main.apply(actions::for_main(action), ctx);
++                    show = true;
++                }
++            }
++            Route::Here | Route::Drop | Route::MainOnly => {}
++        }
++    }
++    if show {
++        focus_main(ctx);
++    }
++}
++
++fn focus_main(ctx: &egui::Context) {
++    ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Focus);
++}
++
++/// What locking takes from a window: what it records, plays and films.
++fn silence(app: &mut App) {
++    app.recording = None;
++    app.camera = None;
++    app.player.stop();
++    app.video.stop();
++}
++
++/// What a window keeps of its own on the account. It lives on the account,
++/// so it goes in with it for the window's frame and comes out with it, and
++/// the main window keeps its own.
++#[derive(Default)]
++struct Own {
++    /// The chat the window shows and the scroll it asked for.
++    open_chat: Option<ChatId>,
++    scroll_chat_into_view: Option<ChatId>,
++    /// The chat list's search: each window searches for its own words, and
++    /// a code typed in one opens the locked chats there alone.
++    search: String,
++    search_selected: Option<ChatId>,
++    search_hits: Vec<Message>,
++    search_due: Option<Instant>,
++    /// What its dialogs are writing, and what they wait for: a group made or
++    /// a location sent from one window must be what was written there, for
++    /// the chat shown there. A poll is made in the main window only; the
++    /// window keeps its own empty draft, so that what it does to its own
++    /// leaves the main window's alone.
++    new_group: Option<crate::new_group::Draft>,
++    new_group_request: Option<u64>,
++    poll_draft: PollDraft,
++    poll_creating: bool,
++    location_draft: String,
++}
++
++impl Own {
++    fn swap(&mut self, account: &mut Account) {
++        std::mem::swap(&mut account.open_chat, &mut self.open_chat);
++        std::mem::swap(
++            &mut account.scroll_chat_into_view,
++            &mut self.scroll_chat_into_view,
++        );
++        std::mem::swap(&mut account.search, &mut self.search);
++        std::mem::swap(&mut account.search_selected, &mut self.search_selected);
++        std::mem::swap(&mut account.search_hits, &mut self.search_hits);
++        std::mem::swap(&mut account.search_due, &mut self.search_due);
++        std::mem::swap(&mut account.new_group, &mut self.new_group);
++        std::mem::swap(&mut account.new_group_request, &mut self.new_group_request);
++        std::mem::swap(&mut account.poll_draft, &mut self.poll_draft);
++        std::mem::swap(&mut account.poll_creating, &mut self.poll_creating);
++        std::mem::swap(&mut account.location_draft, &mut self.location_draft);
++    }
++}
++
++struct Extra {
++    id: WindowId,
++    kind: Kind,
++    account: AccountId,
++    /// Holds a stand-in account while the window has none lent.
++    app: Box<App>,
++    own: Own,
++    /// egui's memory of the window's widgets: their scroll, their text and
++    /// its undo, their popups. egui keeps one for every viewport, and many
++    /// of ZapFast's widgets have the same id in every window.
++    data: egui::util::IdTypeMap,
++    /// To be brought forward in its next frame.
++    focus: bool,
++    /// Someone was in front of it in its last frame: it had the keyboard.
++    present: bool,
++    /// The receipts it showed, as last seen, and when it opened them.
++    watch_seen: Option<Watch>,
++    watch_since: u64,
++    /// The last chat export, and number lookup for a new contact, asked for
++    /// here: the account runs one of each at a time, from any window, and
++    /// the answer goes to the window that asked.
++    asked_export: Option<u64>,
++    asked_contact: Option<u64>,
++    /// The window ended up holding other accounts than the one lent, from an
++    /// account linked in it: it closes.
++    broken: bool,
++    dir: PathBuf,
++}
++
++impl Extra {
++    /// Runs `run` with the account lent to the window. `None`, running
++    /// nothing, once the main window no longer has it.
++    fn lend<R>(&mut self, main: &mut App, run: impl FnOnce(&mut App) -> R) -> Option<R> {
++        let at = main
++            .accounts
++            .iter()
++            .position(|account| account.id == self.account)?;
++        // The chat a launch reopens is the main window's to choose.
++        let last_chat = main.accounts[at].settings.last_chat.clone();
++        std::mem::swap(&mut main.accounts[at], &mut self.app.accounts[0]);
++        self.own.swap(&mut self.app.accounts[0]);
++        let outer = CURRENT.replace(Some(self.id));
++        let out = run(&mut self.app);
++        CURRENT.set(outer);
++        self.give_back(main, at);
++        main.accounts[at].settings.last_chat = last_chat;
++        settle_pictures(&mut self.app, main);
++        Some(out)
++    }
++
++    /// Puts the account back where it was in the main window's list.
++    fn give_back(&mut self, main: &mut App, at: usize) {
++        let Some(here) = self
++            .app
++            .accounts
++            .iter()
++            .position(|account| account.id == self.account)
++        else {
++            // A removal finishes in the main window's events, so a window
++            // cannot lose its account; the main window keeps the stand-in
++            // rather than a gap if one ever did.
++            log::error!("an extra window lost the account it was lent");
++            self.broken = true;
++            return;
++        };
++        self.own.swap(&mut self.app.accounts[here]);
++        std::mem::swap(&mut main.accounts[at], &mut self.app.accounts[here]);
++        if here != 0 || self.app.accounts.len() != 1 {
++            self.app.accounts.swap(0, here);
++            self.app.accounts.truncate(1);
++            self.app.active = 0;
++            self.broken = true;
++        }
++    }
++
++    /// The window as an event sees it.
++    fn view(&self) -> View<'_> {
++        View {
++            app: &self.app,
++            account: &self.account,
++            open: self.own.open_chat.as_deref(),
++            search: &self.own.search,
++            new_group_request: self.own.new_group_request,
++            asked_export: self.asked_export,
++            asked_contact: self.asked_contact,
++        }
++    }
++
++    /// Applies an event in the window. Gives it back if the window cannot
++    /// take it.
++    fn apply(&mut self, main: &mut App, event: Event) -> Option<Event> {
++        let mut event = Some(event);
++        self.lend(main, |app| {
++            if let Some(event) = event.take() {
++                app.apply_backend_event(event, true);
++            }
++        });
++        event
++    }
++
++    fn viewport(&self) -> egui::ViewportId {
++        egui::ViewportId::from_hash_of(("zapfast-extra-window", self.id))
++    }
++
++    /// Draws the window. False when it is to close.
++    fn show(&mut self, main: &mut App, ctx: &egui::Context) -> bool {
++        let viewport = self.viewport();
++        let kind = self.kind;
++        let focus = std::mem::take(&mut self.focus);
++        let locale = main.locale;
++        let given = main.settings.clone();
++        let mut data = std::mem::take(&mut self.data);
++        let mut seen = Seen::default();
++        let mut changed = None;
++        let mut asked = (None, None);
++        let open = self.lend(main, |app| {
++            // A theme, a language or a zoom changed in the main window's
++            // settings shows here too.
++            let settings = prefs::for_window(&given, &app.settings);
++            if app.settings != settings {
++                app.settings = settings;
++            }
++            app.locale = locale;
++            // A chat locked from the main window leaves this one, with what
++            // it showed of it.
++            if hide_locked(app) && kind == Kind::Chat {
++                return false;
++            }
++            // Nor is anything of a chat that went, or was locked, drawn in
++            // this frame: an editor on its picture, a search hit in it.
++            drop_stale_editor(app);
++            drop_hidden_hits(app);
++            let before = app.settings.clone();
++            let requests = |app: &App| {
++                (
++                    app.chat_export.as_ref().map(|(request, _)| *request),
++                    app.new_contact_request,
++                )
++            };
++            let requested = requests(&*app);
++            let builder = builder(kind, &labels::title(&shows(app, kind)));
++            let open = ctx.show_viewport_immediate(viewport, builder, |ui, _| {
++                let ctx = ui.ctx().clone();
++                if focus {
++                    ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
++                }
++                let closing = ctx.input(|input| input.viewport().close_requested());
++                ctx.data_mut(|memory| std::mem::swap(memory, &mut data));
++                seen = draw(app, ui);
++                ctx.data_mut(|memory| std::mem::swap(memory, &mut data));
++                !closing
++            });
++            if app.settings != before {
++                changed = Some(app.settings.clone());
++            }
++            let now = requests(&*app);
++            asked = (
++                now.0.filter(|_| now.0 != requested.0),
++                now.1.filter(|_| now.1 != requested.1),
++            );
++            open
++        });
++        self.asked_export = asked.0.or(self.asked_export);
++        self.asked_contact = asked.1.or(self.asked_contact);
++        self.data = data;
++        self.present = seen.present;
++        if seen.touched {
++            // Someone at any window keeps the app lock away.
++            main.app_lock.note_input();
++        }
++        // What the window changed in the settings is the app's, and saved.
++        if let Some(changed) = changed {
++            let settings = prefs::for_main(&main.settings, &changed);
++            if settings != main.settings {
++                main.settings = settings;
++                main.mark_settings_dirty();
++            }
++        }
++        open == Some(true) && !self.broken
++    }
++
++    /// Closes the window. Its draft goes back to its chat, as leaving the
++    /// chat in the main window keeps one.
++    fn close(mut self, main: &mut App) {
++        // The receipts it followed go back to those opened before, in the
++        // windows' next frame.
++        self.lend(main, App::close_open_chat);
++        // Whatever the window still remembers about pictures is about ones
++        // parked with a draft now, which the main window opens next.
++        pictures::settle(
++            &mut self.app.picture_origins,
++            &mut main.picture_origins,
++            &[],
++        );
++        pictures::settle(
++            &mut self.app.picture_applying,
++            &mut main.picture_applying,
++            &[],
++        );
++        pictures::settle(
++            &mut self.app.picture_unsaved,
++            &mut main.picture_unsaved,
++            &[],
++        );
++        drop(self.app);
++        if let Err(error) = std::fs::remove_dir_all(&self.dir) {
++            log::warn!("could not remove a closed window's folder: {error}");
++        }
++    }
++}
++
++/// What a window's frame saw.
++#[derive(Default)]
++struct Seen {
++    /// Someone was in front of the window: it had the keyboard.
++    present: bool,
++    /// Someone used the window.
++    touched: bool,
++}
++
++/// One frame of an extra window, as the main window's shell runs one.
++fn draw(app: &mut App, ui: &mut egui::Ui) -> Seen {
++    let ctx = ui.ctx().clone();
++    let focused =
++        ctx.input(|input| input.viewport().focused.unwrap_or(true)) && !app.app_lock.is_locked();
++    // Recording, or listening back, is using ZapFast too.
++    let touched = ctx.input(|input| input.events.iter().any(crate::app::is_user_input))
++        || app
++            .recording
++            .as_ref()
++            .is_some_and(|recorder| !recorder.is_paused() || recorder.is_playing_back());
++    // The main window keeps the time for every window and locks them all.
++    app.app_lock.note_input();
++    // Presence is told for every window at once, after them all. The
++    // window's frame reports what the window would say, so it says what is
++    // recorded already and the record does not flip between the two.
++    let recorded = app.accounts[0].reported_online;
++    app.accounts[0].reported_online = Some(focused && !app.window_hidden);
++    app.tick(&ctx);
++    app.tick_audio(&ctx);
++    app.tick_video(&ctx);
++    app.frame_ui(ui);
++    // What comes into the chat on screen is read, as in the main window.
++    if focused
++        && app.chat_view()
++        && !app.launch_untouched
++        && let Some(open) = app.open_chat.clone()
++        && app
++            .chat(&open)
++            .is_some_and(|chat| chat.unread > 0 && (!chat.locked || app.locked_folder_open()))
++    {
++        app.mark_read(&open);
++    }
++    app.accounts[0].reported_online = recorded;
++    // Which receipts the worker follows is chosen for every window of the
++    // account at once, after them all: the window only says what it shows.
++    let wanted = receipts::wanted(app.dialog.as_ref());
++    if wanted != app.receipts_watch {
++        app.message_receipts = None;
++        app.receipts_watch = wanted;
++    }
++    Seen {
++        present: focused && !app.window_hidden,
++        touched,
++    }
++}
++
++/// Takes the open chat away when it is locked and its folder is shut, as
++/// the main window does. True when it did.
++fn hide_locked(app: &mut App) -> bool {
++    let Some(open) = app.open_chat.clone() else {
++        return false;
++    };
++    if app.chat(&open).is_some_and(|chat| chat.locked) && !app.locked_folder_open() {
++        app.hide_locked_chat(&open);
++        return true;
++    }
++    false
++}
++
++/// What the window's title names: its chat, or its account.
++fn shows(app: &App, kind: Kind) -> String {
++    let chat = match kind {
++        Kind::Chat => app.open_chat.as_deref().and_then(|id| app.chat(id)),
++        Kind::Account => None,
++    };
++    match chat {
++        Some(chat) => app.chat_title(chat),
++        None => app.account().display_label(app.locale),
++    }
++}
++
++fn builder(kind: Kind, title: &str) -> egui::ViewportBuilder {
++    egui::ViewportBuilder::default()
++        .with_title(title)
++        .with_app_id(fastframe_desktop::desktop_entry("zapfast"))
++        .with_inner_size(policy::size(kind))
++        .with_min_inner_size([360.0, 300.0])
++        .with_fullsize_content_view(true)
++        .with_titlebar_shown(false)
++        .with_title_shown(false)
++        // As the main window: no frame when ZapFast draws its own title bar.
++        .with_decorations(!fastframe_titlebar::enabled())
++}
+diff --git a/src/main.rs b/src/main.rs
+index 19ec1a5a7e3f6dce44615300a72df605f9504d4d..d7f3c0e0a864d75137fa218fb9ce5a0e70991753 100644
+--- a/src/main.rs
++++ b/src/main.rs
+@@ -861,6 +861,7 @@ impl eframe::App for Shell {
+ 
+     /// Saves essential state before the window closes.
+     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
++        zapfast::app::windows::close_all(&mut self.app);
+         self.app.save_state();
+     }
+ }
+@@ -876,6 +877,7 @@ impl Shell {
+             tour.drive(app, ctx);
+         }
+         app.background_frame(ctx);
++        zapfast::app::windows::logic(app, ctx);
+         app.window_logic(ctx);
+         #[cfg(all(unix, not(target_os = "macos")))]
+         self.links.drive(ctx, frame);
+@@ -928,6 +930,7 @@ impl Shell {
+             egui::Popup::open_id(ui.ctx(), popup);
+         }
+         app.frame_ui(ui);
++        zapfast::app::windows::ui(app, ui);
+         #[cfg(target_os = "macos")]
+         app.match_window_transparency(ui.ctx(), self.transparent);
+         let startups: Vec<_> = app
+diff --git a/src/ui/accounts.rs b/src/ui/accounts.rs
+index c8b431e118c4084a085b9fd2aab54d4f819730d7..0de47939420e9029318c108e0f6bddc3bef5d3dc 100644
+--- a/src/ui/accounts.rs
++++ b/src/ui/accounts.rs
+@@ -165,6 +165,7 @@ fn menu(app: &mut App, button: &egui::Response) {
+                     None => {}
+                 }
+             }
++            crate::app::windows::account_menu(app, ui);
+             widgets::menu_separator(ui, &palette);
+             if widgets::menu_item(
+                 ui,
+diff --git a/src/ui/chats.rs b/src/ui/chats.rs
+index 42b9a5fd8993559f667b46ef877b9502b123ddef..efa5a748d1111074b2b2b16e7765e1262a495052 100644
+--- a/src/ui/chats.rs
++++ b/src/ui/chats.rs
+@@ -2835,6 +2835,7 @@ fn compact_badge_center(avatar: Rect) -> egui::Pos2 {
+ }
+ 
+ fn context_menu(app: &mut App, ui: &mut fastframe_ui::MenuUi<'_>, chat: &Chat) {
++    crate::app::windows::chat_menu(app, ui, chat);
+     let locale = app.locale;
+     if chat.looks_unread()
+         && super::menu::item(
