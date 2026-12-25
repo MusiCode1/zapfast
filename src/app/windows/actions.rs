@@ -12,23 +12,31 @@ use crate::model::{Action, Page};
 pub enum Route {
     /// The window carries it out itself.
     Here,
-    /// The main window carries it out. `show` brings the main window
-    /// forward, for what opens there.
+    /// The main window carries it out, whatever account it shows. `show`
+    /// brings the main window forward, for what opens there.
     Main { show: bool },
-    /// The main window carries it out for the window's account, not for the
-    /// one the main window shows.
-    MainForAccount { show: bool },
+    /// The main window turns to the window's account and carries it out
+    /// there, brought forward: what it opens (the settings, a call, the
+    /// question before one) is that account's, and is answered there.
+    MainAs,
     /// Nothing carries it out: it has no meaning in a window that holds one
     /// account.
     Drop,
 }
 
+/// What a window asked its account's worker for that the answer does not
+/// say: the answer goes to whoever asked last.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Ask {
+    StickerPicture,
+}
+
 pub fn route(action: &Action) -> Route {
     match action {
-        // The settings, the themes and the updates are the app's.
-        Action::ToggleSettings
-        | Action::Open(Page::Settings | Page::Wallpaper)
-        | Action::ShowUpdate
+        // The settings are the app's, and the page shows the account on
+        // screen.
+        Action::ToggleSettings | Action::Open(Page::Settings | Page::Wallpaper) => Route::MainAs,
+        Action::ShowUpdate
         | Action::DownloadUpdate
         | Action::InstallUpdate
         | Action::AppLockForm(_)
@@ -64,13 +72,13 @@ pub fn route(action: &Action) -> Route {
             Route::Main { show: true }
         }
         Action::SetAccountNotifications(..) => Route::Main { show: false },
-        // Unlinking names no account: it means the one on screen.
-        Action::Unlink => Route::MainForAccount { show: true },
-        // A call runs in the main window, which hears its events.
+        // A call runs in the main window, which hears its events, and so
+        // does the question asked before one.
         Action::StartCall(_)
         | Action::StartVideoCall(_)
         | Action::CallWithoutProxy { .. }
-        | Action::JoinCallLink { .. } => Route::MainForAccount { show: true },
+        | Action::JoinCallLink { .. } => Route::MainAs,
+        Action::OpenUrl(url) if crate::safety::call_link(url).is_some() => Route::MainAs,
         Action::AnswerCall
         | Action::AnswerCallWithoutProxy(..)
         | Action::DeclineCall
@@ -92,6 +100,31 @@ pub fn route(action: &Action) -> Route {
     }
 }
 
+/// The action as the main window carries it out for a window: asked for
+/// from the window, the settings open, whatever the main window showed.
+pub fn for_main(action: Action) -> Action {
+    match action {
+        Action::ToggleSettings => Action::Open(Page::Settings),
+        action => action,
+    }
+}
+
+pub fn asks(action: &Action) -> Option<Ask> {
+    match action {
+        Action::PickStickerPicture => Some(Ask::StickerPicture),
+        _ => None,
+    }
+}
+
+/// The chat an action goes to a place in. The window showing that chat
+/// carries it out, so the place is found where the chat is.
+pub fn goes_into(action: &Action) -> Option<&str> {
+    match action {
+        Action::OpenMessage { chat, .. } => Some(chat),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -102,11 +135,6 @@ mod tests {
         assert_eq!(route(&Action::Quit), Route::Main { show: false });
         assert_eq!(route(&Action::LockApp), Route::Main { show: false });
         assert_eq!(route(&Action::ZoomBy(0.1)), Route::Main { show: false });
-        assert_eq!(route(&Action::ToggleSettings), Route::Main { show: true });
-        assert_eq!(
-            route(&Action::Open(Page::Settings)),
-            Route::Main { show: true }
-        );
         assert_eq!(route(&Action::AddAccount), Route::Main { show: true });
         assert_eq!(
             route(&Action::RemoveAccount(AccountId("2".into()))),
@@ -115,11 +143,28 @@ mod tests {
     }
 
     #[test]
-    fn what_names_no_account_goes_for_the_window_s_own() {
-        assert_eq!(route(&Action::Unlink), Route::MainForAccount { show: true });
+    fn the_settings_and_calls_open_for_the_window_s_account() {
+        assert_eq!(route(&Action::ToggleSettings), Route::MainAs);
+        assert_eq!(route(&Action::Open(Page::Settings)), Route::MainAs);
+        assert_eq!(route(&Action::StartCall("ada".into())), Route::MainAs);
         assert_eq!(
-            route(&Action::StartCall("ada".into())),
-            Route::MainForAccount { show: true }
+            for_main(Action::ToggleSettings),
+            Action::Open(Page::Settings)
+        );
+        assert_eq!(for_main(Action::Quit), Action::Quit);
+    }
+
+    #[test]
+    fn a_call_link_asks_in_the_main_window_and_other_links_stay() {
+        assert_eq!(
+            route(&Action::OpenUrl(
+                "https://call.whatsapp.com/voice/abcdefghijklmnopqrstuv".into()
+            )),
+            Route::MainAs
+        );
+        assert_eq!(
+            route(&Action::OpenUrl("https://example.com/".into())),
+            Route::Here
         );
     }
 
@@ -128,6 +173,7 @@ mod tests {
         assert_eq!(route(&Action::Open(Page::Chats)), Route::Here);
         assert_eq!(route(&Action::OpenChat("ada".into())), Route::Here);
         assert_eq!(route(&Action::CloseWindow), Route::Here);
+        assert_eq!(route(&Action::Unlink), Route::Here);
     }
 
     #[test]
@@ -137,5 +183,17 @@ mod tests {
             Route::Drop
         );
         assert_eq!(route(&Action::CycleAccount(1)), Route::Drop);
+    }
+
+    #[test]
+    fn what_is_asked_and_where_it_goes() {
+        assert_eq!(asks(&Action::PickStickerPicture), Some(Ask::StickerPicture));
+        assert_eq!(asks(&Action::Quit), None);
+        let open = Action::OpenMessage {
+            chat: "ada".into(),
+            message: "m".into(),
+        };
+        assert_eq!(goes_into(&open), Some("ada"));
+        assert_eq!(goes_into(&Action::OpenChat("ada".into())), None);
     }
 }

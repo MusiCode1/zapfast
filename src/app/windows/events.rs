@@ -3,10 +3,13 @@
 //!
 //! Every event reaches the main window, which keeps each account's chats,
 //! drafts and lists, and the extra windows read those as they draw. What a
-//! window holds of its own is its composer and its dialogs: the files staged
-//! there, the picture being edited, the GIF search, the chat search. An
-//! event that answers one of those goes to the window that asked.
+//! window holds of its own is the chat on screen and what is about it, its
+//! composer and its dialogs: the files staged there, the picture being
+//! edited, the searches, the info panel. An event about one of those goes to
+//! the window that holds it, which keeps the account's lists up to date as
+//! the main window would.
 
+use super::actions::Ask;
 use crate::app::{App, AttachmentId, LinkPreviewState};
 use crate::backend::{Event, LinkStatus};
 use crate::model::{AccountId, ChatId, Dialog};
@@ -19,8 +22,11 @@ pub struct View<'a> {
     pub account: &'a AccountId,
     /// The chat it shows, for the same reason.
     pub open: Option<&'a str>,
-    /// It had the keyboard in its last frame.
-    pub focused: bool,
+    /// What the chat list's search looks for there, for the same reason.
+    pub search: &'a str,
+    /// Someone is reading the chat it shows: it had the keyboard in its last
+    /// frame, on the conversation.
+    pub reading: bool,
 }
 
 /// What an event takes away from every window that shows it.
@@ -44,13 +50,15 @@ pub fn gone(event: &Event) -> Option<Gone> {
 pub fn wants(view: &View<'_>, event: &Event) -> bool {
     let app = view.app;
     let shows = |chat: &str| view.open == Some(chat);
+    let about = |chat: &str| app.info.as_ref().is_some_and(|info| info.chat == chat);
     match event {
-        // Asked for in the chat on screen.
+        // Asked for in the chat on screen, or about it: the window keeps the
+        // chat's messages and its scroll as the main window would.
         Event::Picked { chat, .. }
         | Event::SendRefused { chat, .. }
-        | Event::ChatHits { chat, .. } => shows(chat),
-        // Someone reading the chat in this window is not notified of it.
-        Event::Incoming { chat, .. } => view.focused && shows(chat),
+        | Event::ChatHits { chat, .. }
+        | Event::Messages { chat, .. }
+        | Event::HistoryUnavailable { chat, .. } => shows(chat),
         Event::Gifs { request, .. } => app.gif_pending && app.gif_request == *request,
         Event::LinkPreview { url, .. } => app.composer_preview.as_ref().is_some_and(|asked| {
             &asked.account == view.account
@@ -82,14 +90,45 @@ pub fn wants(view: &View<'_>, event: &Event) -> bool {
             matches!(app.dialog, Some(Dialog::NewContact))
         }
         Event::StickerPackPreview(_) => app.sticker_preview_pending,
+        // The info panel's lists and the answers to what it asked.
+        Event::ChatShared { request, .. } => {
+            app.info_media_pending && app.info_media_request == *request
+        }
+        Event::GroupInviteLink { chat, .. } => app
+            .info_invite
+            .as_ref()
+            .is_some_and(|(shown, _)| shown == chat),
+        Event::GroupPermissionSaved { chat, .. } | Event::GroupMemberChanged { chat, .. } => {
+            about(chat)
+        }
+        Event::Receipts(receipts) => {
+            app.receipts_watch.as_ref().is_some_and(|(chat, message)| {
+                *chat == receipts.chat && *message == receipts.message
+            })
+        }
+        Event::GroupMembersAdded { chat, .. } => {
+            matches!(&app.dialog, Some(Dialog::AddGroupMembers(shown)) if shown == chat)
+        }
+        Event::GroupCreated { .. } | Event::NewGroupPicture(_) => {
+            matches!(app.dialog, Some(Dialog::NewChat))
+        }
         _ => false,
     }
 }
 
-/// Whether this window uses the event too, beside the main window.
+/// Whether this window uses the event too, beside the main window. It gets
+/// a copy first, while what the event changes is still there to be seen.
 pub fn shares(view: &View<'_>, event: &Event) -> bool {
+    let app = view.app;
     match event {
-        Event::GifAnimated { id, .. } => view.app.gif_results.iter().any(|gif| &gif.id == id),
+        Event::GifAnimated { id, .. } => app.gif_results.iter().any(|gif| &gif.id == id),
+        Event::SearchHits { query, .. } => {
+            !query.is_empty() && view.search.trim() == query.as_str()
+        }
+        Event::ChatSharedChanged(chat) => {
+            app.info.as_ref().is_some_and(|info| &info.chat == chat)
+        }
+        Event::MessageDeleted { chat, .. } => view.open == Some(chat.as_str()),
         _ => false,
     }
 }
@@ -101,7 +140,45 @@ pub fn copy(event: &Event) -> Option<Event> {
             id: id.clone(),
             path: path.clone(),
         }),
+        Event::SearchHits { query, messages } => Some(Event::SearchHits {
+            query: query.clone(),
+            messages: messages.clone(),
+        }),
+        Event::ChatSharedChanged(chat) => Some(Event::ChatSharedChanged(chat.clone())),
+        Event::MessageDeleted { chat, id } => Some(Event::MessageDeleted {
+            chat: chat.clone(),
+            id: id.clone(),
+        }),
         _ => None,
+    }
+}
+
+/// What an event answers that does not say who asked.
+pub fn answers(event: &Event) -> Option<Ask> {
+    match event {
+        Event::StickerPicture { .. } => Some(Ask::StickerPicture),
+        _ => None,
+    }
+}
+
+/// Whether a message that came in is read as it comes, in this window: the
+/// main window then does not notify of it.
+pub fn read_here(view: &View<'_>, event: &Event) -> bool {
+    match event {
+        Event::Incoming { chat, .. } => view.reading && view.open == Some(chat.as_str()),
+        _ => false,
+    }
+}
+
+/// The message, without its notification.
+pub fn unnoticed(event: Event) -> Event {
+    match event {
+        Event::Incoming { chat, message, .. } => Event::Incoming {
+            chat,
+            message,
+            notify: false,
+        },
+        event => event,
     }
 }
 
@@ -139,7 +216,8 @@ mod tests {
             app,
             account,
             open,
-            focused: false,
+            search: "",
+            reading: false,
         }
     }
 
@@ -211,5 +289,86 @@ mod tests {
         let app = app();
         let account = account();
         assert!(!shares(&view(&app, &account, None), &animated));
+    }
+
+    #[test]
+    fn a_chat_s_messages_go_where_the_chat_is() {
+        let app = app();
+        let account = account();
+        let page = Event::Messages {
+            chat: "ada".to_owned(),
+            messages: Vec::new(),
+            older: true,
+            complete: false,
+        };
+        assert!(wants(&view(&app, &account, Some("ada")), &page));
+        assert!(!wants(&view(&app, &account, Some("bob")), &page));
+        let deleted = Event::MessageDeleted {
+            chat: "ada".to_owned(),
+            id: "m".to_owned(),
+        };
+        assert!(shares(&view(&app, &account, Some("ada")), &deleted));
+        assert!(matches!(copy(&deleted), Some(Event::MessageDeleted { id, .. }) if id == "m"));
+    }
+
+    #[test]
+    fn search_hits_are_copied_to_the_window_searching_for_them() {
+        let app = app();
+        let account = account();
+        let hits = Event::SearchHits {
+            query: "hi".to_owned(),
+            messages: Vec::new(),
+        };
+        let mut searching = view(&app, &account, None);
+        searching.search = " hi ";
+        assert!(shares(&searching, &hits));
+        assert!(!shares(&view(&app, &account, None), &hits));
+        assert!(matches!(copy(&hits), Some(Event::SearchHits { query, .. }) if query == "hi"));
+    }
+
+    #[test]
+    fn shared_media_goes_to_the_window_that_asked_for_it() {
+        let mut app = app();
+        let account = account();
+        let shared = Event::ChatShared {
+            request: 7,
+            result: Err(String::new()),
+        };
+        assert!(!wants(&view(&app, &account, None), &shared));
+        app.info_media_request = 7;
+        app.info_media_pending = true;
+        assert!(wants(&view(&app, &account, None), &shared));
+    }
+
+    #[test]
+    fn a_message_read_in_a_window_is_not_notified() {
+        let app = app();
+        let account = account();
+        let incoming = |notify| Event::Incoming {
+            chat: "ada".to_owned(),
+            message: Box::new(crate::archive::tests::message("ada", "m", 1, false)),
+            notify,
+        };
+        let mut reading = view(&app, &account, Some("ada"));
+        reading.reading = true;
+        assert!(read_here(&reading, &incoming(true)));
+        assert!(!read_here(&view(&app, &account, Some("ada")), &incoming(true)));
+        assert!(!wants(&reading, &incoming(true)));
+        assert!(matches!(
+            unnoticed(incoming(true)),
+            Event::Incoming { notify: false, .. }
+        ));
+    }
+
+    #[test]
+    fn a_sticker_picture_answers_whoever_asked() {
+        let picture = Event::StickerPicture {
+            path: std::path::PathBuf::from("a.png"),
+            width: 1,
+            height: 1,
+            transparent: false,
+        };
+        assert_eq!(answers(&picture), Some(Ask::StickerPicture));
+        assert_eq!(answers(&Event::Link(LinkStatus::Connected)), None);
     }
 }
