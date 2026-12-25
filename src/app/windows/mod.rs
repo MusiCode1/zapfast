@@ -2,12 +2,13 @@
 //!
 //! Upstream plans multiple windows (#578). Until it has them, this edition
 //! adds them in modules of its own, entered from one-line hooks, so merging
-//! upstream stays easy. Five modules decide, purely: [`policy`] which
+//! upstream stays easy. Six modules decide, purely: [`policy`] which
 //! window opens, closes or comes forward, [`actions`] where an action taken
 //! in a window is carried out, [`events`] which window an account's event
 //! answers, [`pictures`] which window remembers what about a staged
-//! picture, and [`prefs`] which settings a window keeps for itself.
-//! [`labels`] words the menu items, and [`shell`] runs the windows.
+//! picture, [`prefs`] which settings a window keeps for itself, and
+//! [`presence`] when an account's worker hears that someone looks at it.
+//! [`labels`] words what the windows say, and [`shell`] runs the windows.
 //!
 //! The hooks: `ui` in the binary's frame and `close_all` before it saves on
 //! quitting; `chat_menu` in the chat row's menu and `account_menu` in the
@@ -21,6 +22,7 @@ mod labels;
 mod pictures;
 mod policy;
 mod prefs;
+mod presence;
 mod shell;
 
 pub(crate) use shell::{account_menu, chat_menu, claim, elsewhere, locking, redirect, restoring};

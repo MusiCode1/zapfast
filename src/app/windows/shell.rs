@@ -4,17 +4,18 @@
 //! lent to the window for the length of the window's frame.
 
 use std::cell::{Cell, RefCell};
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::time::Instant;
 
-use super::actions::{self, Ask, Route};
+use super::actions::{self, Route};
 use super::events::{self, Gone, View};
 use super::policy::{self, Decision, Held, Holder, Kind, Request, Window, WindowId};
-use super::{labels, pictures, prefs};
+use super::{labels, pictures, prefs, presence};
 use crate::account::Account;
 use crate::app::{App, AttachmentId};
-use crate::backend::Event;
-use crate::model::{AccountId, Action, Chat, ChatId, Message};
+use crate::backend::{Command, Event};
+use crate::model::{AccountId, Action, Chat, ChatId, Message, Page, PollDraft};
 use crate::paths::AppDirs;
 use crate::settings::{AccountRoster, AccountSettings};
 use crate::theme::Icon;
@@ -37,8 +38,6 @@ thread_local! {
     static FOR_MAIN: RefCell<Vec<(AccountId, Action, Route)>> = const { RefCell::new(Vec::new()) };
     // What goes to the window showing a chat, from wherever it was asked.
     static FORWARD: RefCell<Vec<(Holder, AccountId, Action)>> = const { RefCell::new(Vec::new()) };
-    // Who last asked an account's worker for what its answer does not say.
-    static ASKED: RefCell<Vec<(Holder, AccountId, Ask)>> = const { RefCell::new(Vec::new()) };
 }
 
 /// After the main window's frame: opens what the menus asked for, closes
@@ -46,9 +45,10 @@ thread_local! {
 pub fn ui(main: &mut App, ui: &egui::Ui) {
     let ctx = ui.ctx().clone();
     let mut windows = WINDOWS.take();
-    windows.frame(main, &ctx);
+    let passed_on = windows.frame(main, &ctx);
     WINDOWS.set(windows);
     // With the windows back in place, so the hooks this runs see them.
+    hand_on(main, passed_on, &ctx);
     hand_to_main(main, &ctx);
     // Asked for from an extra window, while it was drawn.
     if REQUESTS.with_borrow(|requests| !requests.is_empty())
@@ -69,7 +69,6 @@ pub fn close_all(main: &mut App) {
     HELD.set(Vec::new());
     REQUESTS.set(Vec::new());
     FORWARD.set(Vec::new());
-    ASKED.set(Vec::new());
 }
 
 /// At the start of [`App::apply_backend_event`]. An event that answers what
@@ -127,20 +126,13 @@ pub(crate) fn restoring(main: &mut App) {
 /// At the start of [`App::apply`]. What goes to a place in a chat another
 /// window shows goes there; what an extra window may not do itself goes to
 /// the main window; `None` then.
-pub(crate) fn redirect(app: &App, action: Action) -> Option<Action> {
-    let me = here();
-    let account = &app.account().id;
+pub(crate) fn redirect(app: &mut App, action: Action) -> Option<Action> {
+    let account = app.account().id.clone();
     if let Some(chat) = actions::goes_into(&action)
-        && let Some(holder) = HELD.with_borrow(|held| policy::holder(held, me, account, chat))
+        && let Some(holder) = HELD.with_borrow(|held| policy::holder(held, here(), &account, chat))
     {
-        forward(holder, account.clone(), action);
+        forward(holder, account, action);
         return None;
-    }
-    if let Some(ask) = actions::asks(&action) {
-        ASKED.with_borrow_mut(|asked| {
-            asked.retain(|(_, of, what)| of != account || *what != ask);
-            asked.push((me, account.clone(), ask));
-        });
     }
     if CURRENT.get().is_none() {
         return Some(action);
@@ -148,8 +140,11 @@ pub(crate) fn redirect(app: &App, action: Action) -> Option<Action> {
     match actions::route(&action) {
         Route::Here => Some(action),
         Route::Drop => None,
+        Route::MainOnly => {
+            app.toast(labels::main_only(app.locale));
+            None
+        }
         route => {
-            let account = account.clone();
             FOR_MAIN.with_borrow_mut(|queued| queued.push((account, action, route)));
             None
         }
@@ -248,14 +243,52 @@ fn on_screen(main: &App) -> policy::Main {
     }
 }
 
-/// Whether a chat can open in a window of its own: it still exists, and is
-/// not locked.
-fn openable(main: &App, account: &AccountId, chat: &str) -> bool {
+fn find_chat<'a>(main: &'a App, account: &AccountId, chat: &str) -> Option<&'a Chat> {
     main.accounts
         .iter()
         .find(|held| &held.id == account)
         .and_then(|held| held.chats.iter().find(|shown| shown.id == chat))
-        .is_some_and(|shown| !shown.locked)
+}
+
+/// Whether a chat can open in a window of its own: it still exists, and is
+/// not locked.
+fn openable(main: &App, account: &AccountId, chat: &str) -> bool {
+    find_chat(main, account, chat).is_some_and(|shown| !shown.locked)
+}
+
+/// Whether what was passed on to another window may still be carried out
+/// there: the chat it opens, or goes into, still exists.
+fn still_there(main: &App, account: &AccountId, action: &Action) -> bool {
+    actions::chat_of(action).is_none_or(|chat| find_chat(main, account, chat).is_some())
+}
+
+/// The group message whose receipts the main window follows for `account`.
+fn main_watch(main: &App, account: &AccountId) -> Option<(ChatId, String)> {
+    if &main.account().id == account {
+        main.receipts_watch.clone()
+    } else {
+        None
+    }
+}
+
+/// Takes from the chat list's search what the window may no longer show:
+/// the hits in chats that went, or that were locked while their folder is
+/// shut here.
+fn drop_hidden_hits(app: &mut App) {
+    let folder_open = app.locked_folder_open();
+    let account: &mut Account = app;
+    let Account {
+        chats, search_hits, ..
+    } = account;
+    if search_hits.is_empty() {
+        return;
+    }
+    let shown: HashSet<&str> = chats
+        .iter()
+        .filter(|chat| !chat.locked || folder_open)
+        .map(|chat| chat.id.as_str())
+        .collect();
+    search_hits.retain(|hit| shown.contains(hit.chat.as_str()));
 }
 
 /// After a window had its account: what is remembered about the pictures
@@ -308,10 +341,17 @@ fn drop_stale_editor(app: &mut App) {
 struct Windows {
     open: Vec<Extra>,
     next: WindowId,
+    /// What each account's worker was told about someone looking at it.
+    presence: HashMap<AccountId, presence::Told>,
+    /// The receipts the main window followed, on the account it showed, as
+    /// last seen.
+    main_watch: Option<(AccountId, Option<(ChatId, String)>)>,
 }
 
 impl Windows {
-    fn frame(&mut self, main: &mut App, ctx: &egui::Context) {
+    /// What was passed on to the chat the main window shows comes back, to
+    /// be carried out once the windows are in place again.
+    fn frame(&mut self, main: &mut App, ctx: &egui::Context) -> Vec<(AccountId, Action)> {
         if main.app_lock.is_locked() {
             // Locking discards every recording; one in a window must not
             // come back with its draft as the window closes.
@@ -319,7 +359,8 @@ impl Windows {
                 extra.lend(main, silence);
             }
         }
-        self.serve(main, ctx);
+        self.follow_main_watch(main);
+        let passed_on = self.serve(main, ctx);
         let stale = policy::stale(&on_screen(main), &self.views());
         self.close(main, &stale);
         let mut closing = Vec::new();
@@ -335,10 +376,57 @@ impl Windows {
         }
         self.close(main, &closing);
         self.publish(main);
+        self.tell_presence(main);
+        passed_on
     }
 
-    /// Opens, and brings forward, what was asked for.
-    fn serve(&mut self, main: &mut App, ctx: &egui::Context) {
+    /// The worker follows one group message's receipts for each account.
+    /// The main window, done with its own, tells it to follow none; a window
+    /// still showing another's tells it again.
+    fn follow_main_watch(&mut self, main: &mut App) {
+        let seen = (main.account().id.clone(), main.receipts_watch.clone());
+        if self.main_watch.as_ref() == Some(&seen) {
+            return;
+        }
+        let (account, watch) = seen.clone();
+        self.main_watch = Some(seen);
+        if watch.is_some() {
+            return;
+        }
+        let wanted = self
+            .open
+            .iter()
+            .find(|extra| extra.account == account && extra.app.receipts_watch.is_some())
+            .map(|extra| extra.app.receipts_watch.clone());
+        if let Some(wanted) = wanted
+            && let Some(held) = main.accounts.iter_mut().find(|held| held.id == account)
+        {
+            held.backend.send(Command::WatchReceipts(wanted));
+        }
+    }
+
+    /// Tells each account's worker that someone is looking at it while a
+    /// window showing it has the keyboard, though the main window does not.
+    fn tell_presence(&mut self, main: &mut App) {
+        let display_off = main.power.conditions().display_off;
+        for account in &mut main.accounts {
+            let window = !display_off
+                && self
+                    .open
+                    .iter()
+                    .any(|extra| extra.account == account.id && extra.present);
+            let told = self.presence.entry(account.id.clone()).or_default();
+            if let Some(online) = presence::tell(told, account.reported_online, window) {
+                account.backend.send(Command::SetOnline(online));
+            }
+        }
+        self.presence
+            .retain(|id, _| main.accounts.iter().any(|account| &account.id == id));
+    }
+
+    /// Opens, and brings forward, what was asked for. What was passed on to
+    /// the chat the main window shows is returned.
+    fn serve(&mut self, main: &mut App, ctx: &egui::Context) -> Vec<(AccountId, Action)> {
         for request in REQUESTS.take() {
             match policy::decide(&request, &on_screen(main), &self.views()) {
                 Decision::Open {
@@ -358,26 +446,25 @@ impl Windows {
         }
         // The window showing the chat carries out what was asked for it,
         // and comes forward. Gone since, nothing carries it out.
+        let mut passed_on = Vec::new();
         for (holder, account, action) in FORWARD.take() {
             match policy::decide(&Request::Focus(holder), &on_screen(main), &self.views()) {
                 Decision::Focus(id) => {
+                    let there = still_there(main, &account, &action);
                     if let Some(extra) = self.find(id)
                         && extra.account == account
                     {
-                        extra.app.actions.push(action);
+                        if there {
+                            extra.app.actions.push(action);
+                        }
                         extra.focus = true;
                     }
                 }
-                Decision::FocusMain => {
-                    if main.account().id == account {
-                        main.actions.push(action);
-                        ctx.request_repaint();
-                    }
-                    focus_main(ctx);
-                }
+                Decision::FocusMain => passed_on.push((account, action)),
                 Decision::Open { .. } | Decision::Ignore => {}
             }
         }
+        passed_on
     }
 
     fn claim(&mut self, main: &mut App, event: Event) -> Option<Event> {
@@ -387,32 +474,6 @@ impl Windows {
         if let Some(gone) = events::gone(&event) {
             self.forget(main, &account, &gone);
         }
-        if let Some(ask) = events::answers(&event) {
-            let asker = ASKED.with_borrow_mut(|asked| {
-                let at = asked
-                    .iter()
-                    .position(|(_, of, what)| of == &account && *what == ask)?;
-                Some(asked.remove(at).0)
-            });
-            let window = match asker {
-                Some(Holder::Window(id)) => self.open.iter().position(|extra| extra.id == id),
-                Some(Holder::Main) | None => None,
-            };
-            return match window {
-                Some(index) => self.open[index].apply(main, event),
-                None => Some(event),
-            };
-        }
-        // Someone reading the chat in a window is not notified of it.
-        let event = if self
-            .open
-            .iter()
-            .any(|extra| extra.account == account && events::read_here(&extra.view(), &event))
-        {
-            events::unnoticed(event)
-        } else {
-            event
-        };
         for extra in &mut self.open {
             if extra.account == account
                 && events::shares(&extra.view(), &event)
@@ -425,15 +486,38 @@ impl Windows {
             .open
             .iter()
             .position(|extra| extra.account == account && events::wants(&extra.view(), &event));
+        if events::files_a_call(&event) {
+            self.refresh_calls(main, &account, target);
+        }
         match target {
             Some(index) => self.open[index].apply(main, event),
             None => Some(event),
         }
     }
 
+    /// A call filed in a chat's history: the Calls page reads its list again,
+    /// once, whichever windows show it. Who applies the event reads it on
+    /// their own page, as the main window always has.
+    fn refresh_calls(&self, main: &mut App, account: &AccountId, target: Option<usize>) {
+        let main_shows = !main.events_hidden && main.page == Page::Calls;
+        let window_shows = self
+            .open
+            .iter()
+            .any(|extra| &extra.account == account && extra.app.page == Page::Calls);
+        let applier_reads = match target {
+            Some(index) => self.open[index].app.page == Page::Calls,
+            None => main_shows,
+        };
+        if (main_shows || window_shows) && !applier_reads {
+            main.backend.send(Command::LoadCallLog);
+        }
+    }
+
     /// Takes a removed chat, or every chat of an unlinked account, from the
     /// windows, with their composers: nothing of it is saved again as they
-    /// close. A window kept for one chat closes with it.
+    /// close. A window kept for one chat closes with it. A window of the
+    /// account that does not show the chat drops what it showed about it: a
+    /// confirmation, its search hits, its info panel.
     fn forget(&mut self, main: &mut App, account: &AccountId, gone: &Gone) {
         let mut closing = Vec::new();
         for extra in &mut self.open {
@@ -442,7 +526,8 @@ impl Windows {
             }
             match gone {
                 Gone::Chat(chat) => {
-                    if extra.open_chat.as_ref() != Some(chat) {
+                    if extra.own.open_chat.as_ref() != Some(chat) {
+                        extra.lend(main, |app| app.leave_chat(chat));
                         continue;
                     }
                     extra.lend(main, |app| app.forget_chat(chat));
@@ -463,6 +548,15 @@ impl Windows {
         self.close(main, &closing);
         HELD.with_borrow_mut(|held| {
             held.retain(|held| !matches!(held.holder, Holder::Window(id) if closing.contains(&id)));
+        });
+        // Nor is what was passed on carried out on what is gone.
+        FORWARD.with_borrow_mut(|forward| {
+            forward.retain(|(_, of, action)| match gone {
+                Gone::Chat(removed) => {
+                    of != account || actions::chat_of(action) != Some(removed.as_str())
+                }
+                Gone::Account => of != account,
+            });
         });
         // Nor does a window open later on what is gone.
         REQUESTS.with_borrow_mut(|requests| {
@@ -497,7 +591,7 @@ impl Windows {
             Some(Held {
                 holder: Holder::Window(extra.id),
                 account: extra.account.clone(),
-                chat: extra.open_chat.clone()?,
+                chat: extra.own.open_chat.clone()?,
             })
         }));
         HELD.set(held);
@@ -510,7 +604,7 @@ impl Windows {
                 id: extra.id,
                 kind: extra.kind,
                 account: extra.account.clone(),
-                chat: extra.open_chat.clone(),
+                chat: extra.own.open_chat.clone(),
             })
             .collect()
     }
@@ -647,15 +741,10 @@ impl Windows {
             kind,
             account,
             app: Box::new(app),
-            open_chat: None,
-            scroll_chat_into_view: None,
-            search: String::new(),
-            search_selected: None,
-            search_hits: Vec::new(),
-            search_due: None,
+            own: Own::default(),
             data: egui::util::IdTypeMap::default(),
             focus: true,
-            reading: false,
+            present: false,
             broken: false,
             dir,
         })
@@ -669,12 +758,20 @@ impl Windows {
             .into_iter()
             .partition(|extra| ids.contains(&extra.id));
         self.open = kept;
-        ASKED.with_borrow_mut(|asked| {
-            asked.retain(|(holder, ..)| !matches!(holder, Holder::Window(id) if ids.contains(id)));
-        });
         for extra in closing {
             extra.close(main);
         }
+    }
+}
+
+/// Carries out in the main window what was passed on to the chat it shows:
+/// while it still shows that account, and the chat is still there.
+fn hand_on(main: &mut App, passed_on: Vec<(AccountId, Action)>, ctx: &egui::Context) {
+    for (account, action) in passed_on {
+        if main.account().id == account && still_there(main, &account, &action) {
+            main.apply(action, ctx);
+        }
+        focus_main(ctx);
     }
 }
 
@@ -718,32 +815,64 @@ fn silence(app: &mut App) {
     app.video.stop();
 }
 
+/// What a window keeps of its own on the account. It lives on the account,
+/// so it goes in with it for the window's frame and comes out with it, and
+/// the main window keeps its own.
+#[derive(Default)]
+struct Own {
+    /// The chat the window shows and the scroll it asked for.
+    open_chat: Option<ChatId>,
+    scroll_chat_into_view: Option<ChatId>,
+    /// The chat list's search: each window searches for its own words, and
+    /// a code typed in one opens the locked chats there alone.
+    search: String,
+    search_selected: Option<ChatId>,
+    search_hits: Vec<Message>,
+    search_due: Option<Instant>,
+    /// What its dialogs are writing, and what they wait for: a group made or
+    /// added to, a poll or a location sent from one window must be what was
+    /// written there, for the chat or the group shown there.
+    new_group: Option<crate::new_group::Draft>,
+    new_group_request: Option<u64>,
+    poll_draft: PollDraft,
+    poll_creating: bool,
+    location_draft: String,
+}
+
+impl Own {
+    fn swap(&mut self, account: &mut Account) {
+        std::mem::swap(&mut account.open_chat, &mut self.open_chat);
+        std::mem::swap(
+            &mut account.scroll_chat_into_view,
+            &mut self.scroll_chat_into_view,
+        );
+        std::mem::swap(&mut account.search, &mut self.search);
+        std::mem::swap(&mut account.search_selected, &mut self.search_selected);
+        std::mem::swap(&mut account.search_hits, &mut self.search_hits);
+        std::mem::swap(&mut account.search_due, &mut self.search_due);
+        std::mem::swap(&mut account.new_group, &mut self.new_group);
+        std::mem::swap(&mut account.new_group_request, &mut self.new_group_request);
+        std::mem::swap(&mut account.poll_draft, &mut self.poll_draft);
+        std::mem::swap(&mut account.poll_creating, &mut self.poll_creating);
+        std::mem::swap(&mut account.location_draft, &mut self.location_draft);
+    }
+}
+
 struct Extra {
     id: WindowId,
     kind: Kind,
     account: AccountId,
     /// Holds a stand-in account while the window has none lent.
     app: Box<App>,
-    /// The chat the window shows and the scroll it asked for. They live on
-    /// the account, so they go in with it for the window's frame and come
-    /// out with it, and the main window keeps its own.
-    open_chat: Option<ChatId>,
-    scroll_chat_into_view: Option<ChatId>,
-    /// The chat list's search, for the same reason: each window searches
-    /// for its own words, and a code typed in one opens the locked chats
-    /// there alone.
-    search: String,
-    search_selected: Option<ChatId>,
-    search_hits: Vec<Message>,
-    search_due: Option<Instant>,
+    own: Own,
     /// egui's memory of the window's widgets: their scroll, their text and
     /// its undo, their popups. egui keeps one for every viewport, and many
     /// of ZapFast's widgets have the same id in every window.
     data: egui::util::IdTypeMap,
     /// To be brought forward in its next frame.
     focus: bool,
-    /// Someone read its chat in its last frame.
-    reading: bool,
+    /// Someone was in front of it in its last frame: it had the keyboard.
+    present: bool,
     /// The window ended up holding other accounts than the one lent, from an
     /// account linked in it: it closes.
     broken: bool,
@@ -761,7 +890,7 @@ impl Extra {
         // The chat a launch reopens is the main window's to choose.
         let last_chat = main.accounts[at].settings.last_chat.clone();
         std::mem::swap(&mut main.accounts[at], &mut self.app.accounts[0]);
-        self.swap_view(0);
+        self.own.swap(&mut self.app.accounts[0]);
         let outer = CURRENT.replace(Some(self.id));
         let out = run(&mut self.app);
         CURRENT.set(outer);
@@ -769,19 +898,6 @@ impl Extra {
         main.accounts[at].settings.last_chat = last_chat;
         settle_pictures(&mut self.app, main);
         Some(out)
-    }
-
-    fn swap_view(&mut self, index: usize) {
-        let account = &mut self.app.accounts[index];
-        std::mem::swap(&mut account.open_chat, &mut self.open_chat);
-        std::mem::swap(
-            &mut account.scroll_chat_into_view,
-            &mut self.scroll_chat_into_view,
-        );
-        std::mem::swap(&mut account.search, &mut self.search);
-        std::mem::swap(&mut account.search_selected, &mut self.search_selected);
-        std::mem::swap(&mut account.search_hits, &mut self.search_hits);
-        std::mem::swap(&mut account.search_due, &mut self.search_due);
     }
 
     /// Puts the account back where it was in the main window's list.
@@ -799,7 +915,7 @@ impl Extra {
             self.broken = true;
             return;
         };
-        self.swap_view(here);
+        self.own.swap(&mut self.app.accounts[here]);
         std::mem::swap(&mut main.accounts[at], &mut self.app.accounts[here]);
         if here != 0 || self.app.accounts.len() != 1 {
             self.app.accounts.swap(0, here);
@@ -814,9 +930,9 @@ impl Extra {
         View {
             app: &self.app,
             account: &self.account,
-            open: self.open_chat.as_deref(),
-            search: &self.search,
-            reading: self.reading,
+            open: self.own.open_chat.as_deref(),
+            search: &self.own.search,
+            new_group_request: self.own.new_group_request,
         }
     }
 
@@ -839,6 +955,7 @@ impl Extra {
         let focus = std::mem::take(&mut self.focus);
         let locale = main.locale;
         let given = main.settings.clone();
+        let main_watch = main_watch(main, &self.account);
         let mut data = std::mem::take(&mut self.data);
         let mut seen = Seen::default();
         let mut changed = None;
@@ -855,6 +972,10 @@ impl Extra {
             if hide_locked(app) && kind == Kind::Chat {
                 return false;
             }
+            // Nor is anything of a chat that went, or was locked, drawn in
+            // this frame: an editor on its picture, a search hit in it.
+            drop_stale_editor(app);
+            drop_hidden_hits(app);
             let before = app.settings.clone();
             let builder = builder(kind, &labels::title(&shows(app, kind)));
             let open = ctx.show_viewport_immediate(viewport, builder, |ui, _| {
@@ -864,7 +985,7 @@ impl Extra {
                 }
                 let closing = ctx.input(|input| input.viewport().close_requested());
                 ctx.data_mut(|memory| std::mem::swap(memory, &mut data));
-                seen = draw(app, ui);
+                seen = draw(app, ui, &main_watch);
                 ctx.data_mut(|memory| std::mem::swap(memory, &mut data));
                 !closing
             });
@@ -874,7 +995,7 @@ impl Extra {
             open
         });
         self.data = data;
-        self.reading = seen.reading;
+        self.present = seen.present;
         if seen.touched {
             // Someone at any window keeps the app lock away.
             main.app_lock.note_input();
@@ -893,7 +1014,15 @@ impl Extra {
     /// Closes the window. Its draft goes back to its chat, as leaving the
     /// chat in the main window keeps one.
     fn close(mut self, main: &mut App) {
-        self.lend(main, App::close_open_chat);
+        let main_watch = main_watch(main, &self.account);
+        self.lend(main, |app| {
+            // The receipts it followed go back to what the main window
+            // follows.
+            if app.receipts_watch.is_some() {
+                app.backend.send(Command::WatchReceipts(main_watch));
+            }
+            app.close_open_chat();
+        });
         // Whatever the window still remembers about pictures is about ones
         // parked with a draft now, which the main window opens next.
         pictures::settle(
@@ -921,15 +1050,16 @@ impl Extra {
 /// What a window's frame saw.
 #[derive(Default)]
 struct Seen {
-    /// Someone read the chat on screen: the window had the keyboard, on the
-    /// conversation.
-    reading: bool,
+    /// Someone was in front of the window: it had the keyboard.
+    present: bool,
     /// Someone used the window.
     touched: bool,
 }
 
 /// One frame of an extra window, as the main window's shell runs one.
-fn draw(app: &mut App, ui: &mut egui::Ui) -> Seen {
+/// `main_watch` is the group message whose receipts the main window
+/// follows on the window's account.
+fn draw(app: &mut App, ui: &mut egui::Ui, main_watch: &Option<(ChatId, String)>) -> Seen {
     let ctx = ui.ctx().clone();
     let focused =
         ctx.input(|input| input.viewport().focused.unwrap_or(true)) && !app.app_lock.is_locked();
@@ -941,9 +1071,9 @@ fn draw(app: &mut App, ui: &mut egui::Ui) -> Seen {
             .is_some_and(|recorder| !recorder.is_paused() || recorder.is_playing_back());
     // The main window keeps the time for every window and locks them all.
     app.app_lock.note_input();
-    // Presence is the main window's to tell. The window's frame reports
-    // what the window would say, so it says what is recorded already and
-    // the record does not flip between the two each frame.
+    // Presence is told for every window at once, after them all. The
+    // window's frame reports what the window would say, so it says what is
+    // recorded already and the record does not flip between the two.
     let recorded = app.accounts[0].reported_online;
     app.accounts[0].reported_online = Some(focused && !app.window_hidden);
     app.tick(&ctx);
@@ -962,8 +1092,17 @@ fn draw(app: &mut App, ui: &mut egui::Ui) -> Seen {
         app.mark_read(&open);
     }
     app.accounts[0].reported_online = recorded;
-    let reading = focused && app.chat_view() && !app.launch_untouched && !app.window_hidden;
-    Seen { reading, touched }
+    // The worker follows the receipts of the group message whose info is
+    // open here; once it closes, those the main window follows, if any.
+    let watched = app.receipts_watch.is_some();
+    app.follow_receipts();
+    if watched && app.receipts_watch.is_none() && main_watch.is_some() {
+        app.backend.send(Command::WatchReceipts(main_watch.clone()));
+    }
+    Seen {
+        present: focused && !app.window_hidden,
+        touched,
+    }
 }
 
 /// Takes the open chat away when it is locked and its folder is shut, as

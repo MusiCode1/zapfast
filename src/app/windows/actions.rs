@@ -22,13 +22,10 @@ pub enum Route {
     /// Nothing carries it out: it has no meaning in a window that holds one
     /// account.
     Drop,
-}
-
-/// What a window asked its account's worker for that the answer does not
-/// say: the answer goes to whoever asked last.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Ask {
-    StickerPicture,
+    /// Nothing carries it out, and the window says it is for the main window
+    /// only: its answer does not say who asked, and could reach a window, or
+    /// a chat, that did not ask for it.
+    MainOnly,
 }
 
 pub fn route(action: &Action) -> Route {
@@ -96,6 +93,9 @@ pub fn route(action: &Action) -> Route {
         Action::SwitchAccount(_) | Action::CycleAccount(_) | Action::CancelAddAccount => {
             Route::Drop
         }
+        // The picture comes back without its asker, and opens a sticker
+        // ready to send to the chat on screen.
+        Action::PickStickerPicture => Route::MainOnly,
         _ => Route::Here,
     }
 }
@@ -109,19 +109,21 @@ pub fn for_main(action: Action) -> Action {
     }
 }
 
-pub fn asks(action: &Action) -> Option<Ask> {
-    match action {
-        Action::PickStickerPicture => Some(Ask::StickerPicture),
-        _ => None,
-    }
-}
-
 /// The chat an action goes to a place in. The window showing that chat
 /// carries it out, so the place is found where the chat is.
 pub fn goes_into(action: &Action) -> Option<&str> {
     match action {
         Action::OpenMessage { chat, .. } => Some(chat),
         _ => None,
+    }
+}
+
+/// The chat an action passed on to another window opens, or goes into: it
+/// is carried out there only while that chat still exists.
+pub fn chat_of(action: &Action) -> Option<&str> {
+    match action {
+        Action::OpenChat(chat) => Some(chat),
+        action => goes_into(action),
     }
 }
 
@@ -186,14 +188,20 @@ mod tests {
     }
 
     #[test]
-    fn what_is_asked_and_where_it_goes() {
-        assert_eq!(asks(&Action::PickStickerPicture), Some(Ask::StickerPicture));
-        assert_eq!(asks(&Action::Quit), None);
+    fn a_sticker_from_a_picture_is_made_in_the_main_window_only() {
+        assert_eq!(route(&Action::PickStickerPicture), Route::MainOnly);
+    }
+
+    #[test]
+    fn where_an_action_goes() {
         let open = Action::OpenMessage {
             chat: "ada".into(),
             message: "m".into(),
         };
         assert_eq!(goes_into(&open), Some("ada"));
         assert_eq!(goes_into(&Action::OpenChat("ada".into())), None);
+        assert_eq!(chat_of(&open), Some("ada"));
+        assert_eq!(chat_of(&Action::OpenChat("bob".into())), Some("bob"));
+        assert_eq!(chat_of(&Action::Quit), None);
     }
 }

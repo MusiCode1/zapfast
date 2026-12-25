@@ -9,7 +9,6 @@
 //! the window that holds it, which keeps the account's lists up to date as
 //! the main window would.
 
-use super::actions::Ask;
 use crate::app::{App, AttachmentId, LinkPreviewState};
 use crate::backend::{Event, LinkStatus};
 use crate::model::{AccountId, ChatId, Dialog};
@@ -24,9 +23,9 @@ pub struct View<'a> {
     pub open: Option<&'a str>,
     /// What the chat list's search looks for there, for the same reason.
     pub search: &'a str,
-    /// Someone is reading the chat it shows: it had the keyboard in its last
-    /// frame, on the conversation.
-    pub reading: bool,
+    /// The group the window's New chat dialog waits to be made, for the
+    /// same reason.
+    pub new_group_request: Option<u64>,
 }
 
 /// What an event takes away from every window that shows it.
@@ -108,9 +107,8 @@ pub fn wants(view: &View<'_>, event: &Event) -> bool {
         Event::GroupMembersAdded { chat, .. } => {
             matches!(&app.dialog, Some(Dialog::AddGroupMembers(shown)) if shown == chat)
         }
-        Event::GroupCreated { .. } | Event::NewGroupPicture(_) => {
-            matches!(app.dialog, Some(Dialog::NewChat))
-        }
+        Event::GroupCreated { request, .. } => view.new_group_request == Some(*request),
+        Event::NewGroupPicture(_) => matches!(app.dialog, Some(Dialog::NewChat)),
         _ => false,
     }
 }
@@ -126,6 +124,10 @@ pub fn shares(view: &View<'_>, event: &Event) -> bool {
         }
         Event::ChatSharedChanged(chat) => app.info.as_ref().is_some_and(|info| &info.chat == chat),
         Event::MessageDeleted { chat, .. } => view.open == Some(chat.as_str()),
+        // Every window of the account: a confirmation open there to clear
+        // the chat again would take what arrived since, and its search hits
+        // and its quote or edit would point at messages that are gone.
+        Event::ChatCleared { .. } => true,
         _ => false,
     }
 }
@@ -146,36 +148,22 @@ pub fn copy(event: &Event) -> Option<Event> {
             chat: chat.clone(),
             id: id.clone(),
         }),
+        Event::ChatCleared { chat, through } => Some(Event::ChatCleared {
+            chat: chat.clone(),
+            through: *through,
+        }),
         _ => None,
     }
 }
 
-/// What an event answers that does not say who asked.
-pub fn answers(event: &Event) -> Option<Ask> {
+/// Whether the event files a call in a chat's history: the Calls page, in
+/// whichever window shows it, then reads its list again.
+pub fn files_a_call(event: &Event) -> bool {
     match event {
-        Event::StickerPicture { .. } => Some(Ask::StickerPicture),
-        _ => None,
-    }
-}
-
-/// Whether a message that came in is read as it comes, in this window: the
-/// main window then does not notify of it.
-pub fn read_here(view: &View<'_>, event: &Event) -> bool {
-    match event {
-        Event::Incoming { chat, .. } => view.reading && view.open == Some(chat.as_str()),
+        Event::Messages { messages, .. } => messages
+            .iter()
+            .any(|message| matches!(message.content, crate::model::Content::Call { .. })),
         _ => false,
-    }
-}
-
-/// The message, without its notification.
-pub fn unnoticed(event: Event) -> Event {
-    match event {
-        Event::Incoming { chat, message, .. } => Event::Incoming {
-            chat,
-            message,
-            notify: false,
-        },
-        event => event,
     }
 }
 
@@ -214,7 +202,7 @@ mod tests {
             account,
             open,
             search: "",
-            reading: false,
+            new_group_request: None,
         }
     }
 
@@ -338,37 +326,59 @@ mod tests {
     }
 
     #[test]
-    fn a_message_read_in_a_window_is_not_notified() {
+    fn a_cleared_chat_is_copied_to_every_window_of_its_account() {
         let app = app();
         let account = account();
-        let incoming = |notify| Event::Incoming {
+        let cleared = Event::ChatCleared {
             chat: "ada".to_owned(),
-            message: Box::new(crate::archive::tests::message("ada", "m", 1, false)),
-            notify,
+            through: 5,
         };
-        let mut reading = view(&app, &account, Some("ada"));
-        reading.reading = true;
-        assert!(read_here(&reading, &incoming(true)));
-        assert!(!read_here(
-            &view(&app, &account, Some("ada")),
-            &incoming(true)
-        ));
-        assert!(!wants(&reading, &incoming(true)));
+        assert!(shares(&view(&app, &account, None), &cleared));
+        assert!(shares(&view(&app, &account, Some("bob")), &cleared));
         assert!(matches!(
-            unnoticed(incoming(true)),
-            Event::Incoming { notify: false, .. }
+            copy(&cleared),
+            Some(Event::ChatCleared { chat, through: 5 }) if chat == "ada"
         ));
     }
 
     #[test]
-    fn a_sticker_picture_answers_whoever_asked() {
-        let picture = Event::StickerPicture {
-            path: std::path::PathBuf::from("a.png"),
-            width: 1,
-            height: 1,
-            transparent: false,
+    fn a_new_group_goes_to_the_window_that_asked_for_it() {
+        let app = app();
+        let account = account();
+        let created = Event::GroupCreated {
+            request: 9,
+            result: Err(crate::new_group::CreateFailure::NoName),
         };
-        assert_eq!(answers(&picture), Some(Ask::StickerPicture));
-        assert_eq!(answers(&Event::Link(LinkStatus::Connected)), None);
+        assert!(!wants(&view(&app, &account, None), &created));
+        let mut asking = view(&app, &account, None);
+        asking.new_group_request = Some(9);
+        assert!(wants(&asking, &created));
+        asking.new_group_request = Some(8);
+        assert!(!wants(&asking, &created));
+    }
+
+    #[test]
+    fn a_filed_call_is_told_apart_from_other_messages() {
+        let mut call = crate::archive::tests::message("ada", "c", 1, false);
+        let text = crate::archive::tests::message("ada", "t", 1, false);
+        assert!(!files_a_call(&Event::Messages {
+            chat: "ada".to_owned(),
+            messages: vec![text.clone()],
+            older: false,
+            complete: false,
+        }));
+        call.content = crate::model::Content::Call {
+            video: false,
+            status: crate::model::CallStatus::Missed,
+            duration: 0,
+            group: false,
+            participants: None,
+        };
+        assert!(files_a_call(&Event::Messages {
+            chat: "ada".to_owned(),
+            messages: vec![text, call],
+            older: false,
+            complete: false,
+        }));
     }
 }
