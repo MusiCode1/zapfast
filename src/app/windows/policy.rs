@@ -85,9 +85,8 @@ pub fn decide(request: &Request, main: &Main, windows: &[Window]) -> Decision {
             if !main.accounts.contains(account) {
                 return Decision::Ignore;
             }
-            let shows = |window: &&Window| {
-                &window.account == account && window.chat.as_ref() == Some(chat)
-            };
+            let shows =
+                |window: &&Window| &window.account == account && window.chat.as_ref() == Some(chat);
             if let Some(window) = windows
                 .iter()
                 .filter(shows)
@@ -95,16 +94,15 @@ pub fn decide(request: &Request, main: &Main, windows: &[Window]) -> Decision {
             {
                 return Decision::Focus(window.id);
             }
-            let take_from = if main.active.as_ref() == Some(account)
-                && main.open_chat.as_ref() == Some(chat)
-            {
-                Some(Holder::Main)
-            } else {
-                windows
-                    .iter()
-                    .find(shows)
-                    .map(|window| Holder::Window(window.id))
-            };
+            let take_from =
+                if main.active.as_ref() == Some(account) && main.open_chat.as_ref() == Some(chat) {
+                    Some(Holder::Main)
+                } else {
+                    windows
+                        .iter()
+                        .find(shows)
+                        .map(|window| Holder::Window(window.id))
+                };
             Decision::Open {
                 kind: Kind::Chat,
                 account: account.clone(),
@@ -219,7 +217,13 @@ mod tests {
     #[test]
     fn the_same_chat_id_on_another_account_is_another_chat() {
         let decision = decide(&chat("2", "ada"), &screen(), &[]);
-        assert!(matches!(decision, Decision::Open { take_from: None, .. }));
+        assert!(matches!(
+            decision,
+            Decision::Open {
+                take_from: None,
+                ..
+            }
+        ));
     }
 
     #[test]

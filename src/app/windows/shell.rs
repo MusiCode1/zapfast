@@ -72,7 +72,11 @@ pub fn close_all(main: &mut App) {
 
 /// The chat row menu's item.
 pub(crate) fn chat_menu(app: &App, menu: &mut fastframe_ui::MenuUi<'_>, chat: &Chat) {
-    if crate::ui::menu::item(menu, Some(Icon::ExternalLink), labels::open_chat(app.locale)) {
+    if crate::ui::menu::item(
+        menu,
+        Some(Icon::ExternalLink),
+        labels::open_chat(app.locale),
+    ) {
         ask(Request::Chat {
             account: app.account().id.clone(),
             chat: chat.id.clone(),
@@ -114,7 +118,10 @@ fn on_screen(main: &App) -> policy::Main {
             .accounts
             .get(main.active)
             .map(|account| account.id.clone()),
-        open_chat: main.accounts.get(main.active).and_then(|account| account.open_chat.clone()),
+        open_chat: main
+            .accounts
+            .get(main.active)
+            .and_then(|account| account.open_chat.clone()),
         away: main.app_lock.is_locked() || main.window_hidden,
     }
 }
@@ -354,8 +361,8 @@ impl Extra {
 /// One frame of an extra window, as the main window's shell runs one.
 fn draw(app: &mut App, ui: &mut egui::Ui) {
     let ctx = ui.ctx().clone();
-    let focused = ctx.input(|input| input.viewport().focused.unwrap_or(true))
-        && !app.app_lock.is_locked();
+    let focused =
+        ctx.input(|input| input.viewport().focused.unwrap_or(true)) && !app.app_lock.is_locked();
     // Presence is the main window's to tell. The window's frame reports
     // what the window would say, so it says what is recorded already and
     // the record does not flip between the two each frame.

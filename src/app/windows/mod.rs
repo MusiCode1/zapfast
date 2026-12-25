@@ -13,5 +13,5 @@ mod labels;
 mod policy;
 mod shell;
 
-pub use shell::{close_all, logic, ui};
 pub(crate) use shell::{account_menu, chat_menu};
+pub use shell::{close_all, logic, ui};
