@@ -31,8 +31,8 @@ pub fn open_failed(locale: Locale) -> &'static str {
 /// Said in an extra window for what only the main window does.
 pub fn main_only(locale: Locale) -> &'static str {
     match locale {
-        Locale::Hebrew => "אפשר לעשות את זה רק בחלון הראשי",
-        _ => "Only the main window can do this",
+        Locale::Hebrew => "אפשר לעשות את זה רק בחלון הראשי. כדי לעשות את זה שם, סגרו קודם את החלון הזה",
+        _ => "Only the main window can do this. To do it there, close this window first",
     }
 }
 
@@ -63,10 +63,10 @@ mod tests {
         );
         assert_eq!(open_failed(Locale::Hebrew), "לא ניתן לפתוח חלון חדש");
         assert_eq!(open_failed(Locale::English), "Could not open a new window");
-        assert_eq!(main_only(Locale::Hebrew), "אפשר לעשות את זה רק בחלון הראשי");
+        assert_eq!(main_only(Locale::Hebrew), "אפשר לעשות את זה רק בחלון הראשי. כדי לעשות את זה שם, סגרו קודם את החלון הזה");
         assert_eq!(
             main_only(Locale::English),
-            "Only the main window can do this"
+            "Only the main window can do this. To do it there, close this window first"
         );
     }
 

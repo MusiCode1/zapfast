@@ -78,10 +78,10 @@ pub fn close_all(main: &mut App) {
 /// work: a window no one is in front of any longer stops keeping its
 /// account online, though it may not be drawn again for a while.
 pub fn logic(main: &mut App, ctx: &egui::Context) {
-    if WINDOWS.with_borrow(|windows| windows.open.is_empty()) {
-        return;
-    }
     let mut windows = WINDOWS.take();
+    // What the main window just told its worker in its own work, before
+    // anything in this pass turns it to another account.
+    windows.hear_main(main);
     windows.away(main, ctx);
     WINDOWS.set(windows);
 }
@@ -395,29 +395,26 @@ impl Windows {
         passed_on
     }
 
-    /// The worker follows one group message's receipts for each account:
-    /// the one whose info was opened last in any of its windows, then the
-    /// one before. The main window tells it whenever its own changes, and
-    /// what it told is what the worker follows.
-    fn follow_receipts(&mut self, main: &mut App) {
+    /// What the main window told its account's worker since it was last
+    /// seen is what that worker follows.
+    fn hear_main(&mut self, main: &App) {
         let seen = (main.account().id.clone(), main.receipts_watch.clone());
-        let mut main_told = None;
-        if self.main_watch.as_ref() != Some(&seen) {
-            // Turning to another account forgets what the main window
-            // followed on the last one without telling its worker.
-            let same = self
-                .main_watch
-                .as_ref()
-                .is_some_and(|(account, _)| *account == seen.0);
-            if same || seen.1.is_some() {
-                main_told = Some(seen.clone());
-            }
-            if seen.1.is_some() {
+        if let Some((account, watch)) = receipts::main_told(self.main_watch.as_ref(), &seen) {
+            if watch.is_some() {
                 self.clock += 1;
                 self.main_since = self.clock;
             }
-            self.main_watch = Some(seen);
+            self.receipts.insert(account, watch);
         }
+        self.main_watch = Some(seen);
+    }
+
+    /// The worker follows one group message's receipts for each account:
+    /// the one whose info was opened last in any of its windows, then the
+    /// one before.
+    fn follow_receipts(&mut self, main: &mut App) {
+        self.hear_main(main);
+        let start = self.clock;
         for extra in &mut self.open {
             if extra.watch_seen != extra.app.receipts_watch {
                 extra.watch_seen.clone_from(&extra.app.receipts_watch);
@@ -440,12 +437,13 @@ impl Windows {
             if account.id == main_account {
                 wanted.extend(main_wanted.clone());
             }
-            let told = main_told
-                .as_ref()
-                .filter(|(told, _)| *told == account.id)
-                .map(|(_, watch)| watch.clone());
+            let newest = receipts::newest(&wanted);
+            // Opened in a window in this frame: the main window asks for
+            // its own itself.
+            let fresh = newest.is_some_and(|(since, _)| *since > start);
+            let newest = newest.map(|(_, watch)| watch.clone());
             let heard = self.receipts.entry(account.id.clone()).or_default();
-            if let Some(watch) = receipts::tell(heard, told, receipts::newest(&wanted)) {
+            if let Some(watch) = receipts::tell(heard, newest, fresh) {
                 account.backend.send(Command::WatchReceipts(watch));
             }
         }
@@ -814,6 +812,8 @@ impl Windows {
             present: false,
             watch_seen: None,
             watch_since: 0,
+            asked_export: None,
+            asked_contact: None,
             broken: false,
             dir,
         })
@@ -947,6 +947,11 @@ struct Extra {
     /// The receipts it showed, as last seen, and when it opened them.
     watch_seen: Option<Watch>,
     watch_since: u64,
+    /// The last chat export, and number lookup for a new contact, asked for
+    /// here: the account runs one of each at a time, from any window, and
+    /// the answer goes to the window that asked.
+    asked_export: Option<u64>,
+    asked_contact: Option<u64>,
     /// The window ended up holding other accounts than the one lent, from an
     /// account linked in it: it closes.
     broken: bool,
@@ -1007,6 +1012,8 @@ impl Extra {
             open: self.own.open_chat.as_deref(),
             search: &self.own.search,
             new_group_request: self.own.new_group_request,
+            asked_export: self.asked_export,
+            asked_contact: self.asked_contact,
         }
     }
 
@@ -1036,6 +1043,7 @@ impl Extra {
         let mut data = std::mem::take(&mut self.data);
         let mut seen = Seen::default();
         let mut changed = None;
+        let mut asked = (None, None);
         let open = self.lend(main, |app| {
             // A theme, a language or a zoom changed in the main window's
             // settings shows here too.
@@ -1054,6 +1062,13 @@ impl Extra {
             drop_stale_editor(app);
             drop_hidden_hits(app);
             let before = app.settings.clone();
+            let requests = |app: &App| {
+                (
+                    app.chat_export.as_ref().map(|(request, _)| *request),
+                    app.new_contact_request,
+                )
+            };
+            let requested = requests(&*app);
             let builder = builder(kind, &labels::title(&shows(app, kind)));
             let open = ctx.show_viewport_immediate(viewport, builder, |ui, _| {
                 let ctx = ui.ctx().clone();
@@ -1069,8 +1084,15 @@ impl Extra {
             if app.settings != before {
                 changed = Some(app.settings.clone());
             }
+            let now = requests(&*app);
+            asked = (
+                now.0.filter(|_| now.0 != requested.0),
+                now.1.filter(|_| now.1 != requested.1),
+            );
             open
         });
+        self.asked_export = asked.0.or(self.asked_export);
+        self.asked_contact = asked.1.or(self.asked_contact);
         self.data = data;
         self.present = seen.present;
         if seen.touched {

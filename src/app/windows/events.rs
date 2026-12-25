@@ -26,6 +26,11 @@ pub struct View<'a> {
     /// The group the window's New chat dialog waits to be made, for the
     /// same reason.
     pub new_group_request: Option<u64>,
+    /// The last chat export, and number lookup for a new contact, asked for
+    /// in the window. The account runs one of each at a time, whichever
+    /// window asks.
+    pub asked_export: Option<u64>,
+    pub asked_contact: Option<u64>,
 }
 
 /// What an event takes away from every window that shows it.
@@ -77,23 +82,19 @@ pub fn wants(view: &View<'_>, event: &Event) -> bool {
             &app.dialog,
             Some(Dialog::Forward { chat, messages: shown }) if chat == from_chat && shown == messages
         ),
-        Event::ChatExportFinished { .. } => matches!(app.dialog, Some(Dialog::ExportChat { .. })),
+        Event::ChatExportFinished { request, .. } => view.asked_export == Some(*request),
         Event::InvitePreview { target, .. } | Event::InviteJoined { target, .. } => app
             .invite
             .as_ref()
             .is_some_and(|invite| &invite.target == target),
-        Event::ContactReady { .. } | Event::ContactFailed { .. } => {
-            matches!(app.dialog, Some(Dialog::NewContact))
+        Event::ContactReady { request, .. } | Event::ContactFailed { request, .. } => {
+            view.asked_contact == Some(*request)
         }
         Event::StickerPackPreview(_) => app.sticker_preview_pending,
         // The info panel's lists and the answers to what it asked.
         Event::ChatShared { request, .. } => {
             app.info_media_pending && app.info_media_request == *request
         }
-        Event::GroupInviteLink { chat, .. } => app
-            .info_invite
-            .as_ref()
-            .is_some_and(|(shown, _)| shown == chat),
         Event::GroupPermissionSaved { chat, .. } | Event::GroupMemberChanged { chat, .. } => {
             about(chat)
         }
@@ -119,6 +120,12 @@ pub fn shares(view: &View<'_>, event: &Event) -> bool {
         // the chat again would take what arrived since, and its search hits
         // and its quote or edit would point at messages that are gone.
         Event::ChatCleared { .. } => true,
+        // The group's invite link, wherever its info panel shows it: one
+        // window may ask for it, or reset it, while another shows it too.
+        Event::GroupInviteLink { chat, .. } => app
+            .info_invite
+            .as_ref()
+            .is_some_and(|(shown, _)| shown == chat),
         // The receipts of a group message, wherever its info is open: the
         // worker follows one message for all of the account's windows.
         Event::Receipts(receipts) => app
@@ -150,6 +157,15 @@ pub fn copy(event: &Event) -> Option<Event> {
             through: *through,
         }),
         Event::Receipts(receipts) => Some(Event::Receipts(receipts.clone())),
+        Event::GroupInviteLink {
+            chat,
+            reset,
+            result,
+        } => Some(Event::GroupInviteLink {
+            chat: chat.clone(),
+            reset: *reset,
+            result: result.clone(),
+        }),
         _ => None,
     }
 }
@@ -201,6 +217,8 @@ mod tests {
             open,
             search: "",
             new_group_request: None,
+            asked_export: None,
+            asked_contact: None,
         }
     }
 
@@ -374,6 +392,63 @@ mod tests {
         app.dialog = Some(Dialog::NewChat);
         let picture = Event::NewGroupPicture(Err(String::new()));
         assert!(!wants(&view(&app, &account, None), &picture));
+    }
+
+    #[test]
+    fn an_export_or_a_lookup_goes_to_the_window_that_asked_for_it() {
+        let mut app = app();
+        let account = account();
+        app.dialog = Some(Dialog::NewContact);
+        let ready = Event::ContactReady {
+            request: 4,
+            id: "1@s.whatsapp.net".to_owned(),
+            name: None,
+        };
+        let failed = Event::ContactFailed {
+            request: 4,
+            error: String::new(),
+        };
+        let exported = Event::ChatExportFinished {
+            request: 4,
+            result: Err(String::new()),
+        };
+        // An open dialog is not asking: the main window may have asked.
+        for event in [&ready, &failed, &exported] {
+            assert!(!wants(&view(&app, &account, None), event));
+        }
+        let mut asking = view(&app, &account, None);
+        asking.asked_contact = Some(4);
+        asking.asked_export = Some(4);
+        for event in [&ready, &failed, &exported] {
+            assert!(wants(&asking, event));
+        }
+        asking.asked_contact = Some(3);
+        asking.asked_export = Some(3);
+        for event in [&ready, &failed, &exported] {
+            assert!(!wants(&asking, event));
+        }
+    }
+
+    #[test]
+    fn an_invite_link_is_copied_to_every_window_showing_it() {
+        let mut app = app();
+        let account = account();
+        let link = Event::GroupInviteLink {
+            chat: "group".to_owned(),
+            reset: false,
+            result: Err(crate::group_admin::Failure::Offline),
+        };
+        assert!(!shares(&view(&app, &account, None), &link));
+        app.info_invite = Some((
+            "group".to_owned(),
+            crate::group_admin::LinkState::Loading,
+        ));
+        assert!(shares(&view(&app, &account, None), &link));
+        assert!(!wants(&view(&app, &account, None), &link));
+        assert!(matches!(
+            copy(&link),
+            Some(Event::GroupInviteLink { chat, reset: false, .. }) if chat == "group"
+        ));
     }
 
     #[test]
