@@ -20,7 +20,10 @@ pub enum Kind {
 /// Asked for from a menu, or by a window that opened a chat shown elsewhere.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Request {
-    Chat { account: AccountId, chat: ChatId },
+    Chat {
+        account: AccountId,
+        chat: ChatId,
+    },
     Account(AccountId),
     /// Bring forward the window that shows a chat.
     Focus(Holder),

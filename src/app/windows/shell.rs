@@ -751,9 +751,9 @@ fn draw(app: &mut App, ui: &mut egui::Ui) -> Seen {
         && app.chat_view()
         && !app.launch_untouched
         && let Some(open) = app.open_chat.clone()
-        && app.chat(&open).is_some_and(|chat| {
-            chat.unread > 0 && (!chat.locked || app.locked_folder_open())
-        })
+        && app
+            .chat(&open)
+            .is_some_and(|chat| chat.unread > 0 && (!chat.locked || app.locked_folder_open()))
     {
         app.mark_read(&open);
     }

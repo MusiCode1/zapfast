@@ -110,7 +110,10 @@ pub fn copy(event: &Event) -> Option<Event> {
 fn holds(app: &App, id: AttachmentId) -> bool {
     app.pending.iter().any(|staged| staged.id == id)
         || app.picture_inspecting == Some(id)
-        || app.picture_edit.as_ref().is_some_and(|edit| edit.target == id)
+        || app
+            .picture_edit
+            .as_ref()
+            .is_some_and(|edit| edit.target == id)
         || app.picture_applying.contains_key(&id)
         || app.picture_unsaved.contains_key(&id)
 }
@@ -191,7 +194,10 @@ mod tests {
             }),
             Some(Gone::Chat("ada".to_owned()))
         );
-        assert_eq!(gone(&Event::Link(LinkStatus::LoggedOut)), Some(Gone::Account));
+        assert_eq!(
+            gone(&Event::Link(LinkStatus::LoggedOut)),
+            Some(Gone::Account)
+        );
         assert_eq!(gone(&Event::Link(LinkStatus::Connected)), None);
     }
 
