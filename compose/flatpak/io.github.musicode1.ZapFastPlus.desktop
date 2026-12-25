@@ -1,0 +1,20 @@
+[Desktop Entry]
+Type=Application
+Name=ZapFast Plus
+GenericName=WhatsApp Client
+GenericName[he]=לקוח ווטסאפ
+Comment=ZapFast with chats and accounts in windows of their own, separate from the official app
+Comment[he]=‏ZapFast עם שיחות וחשבונות בחלונות נפרדים, בהתקנה נפרדת מהגרסה הרשמית
+Exec=zapfast
+Icon=io.github.musicode1.ZapFastPlus
+Terminal=false
+Categories=Network;InstantMessaging;Chat;
+Keywords=whatsapp;chat;messaging;ווטסאפ;
+StartupWMClass=io.github.musicode1.ZapFastPlus
+SingleMainWindow=true
+Actions=quit;
+
+[Desktop Action quit]
+Name=Quit ZapFast Plus
+Name[he]=יציאה מ־ZapFast Plus
+Exec=zapfast quit

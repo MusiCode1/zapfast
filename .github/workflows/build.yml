@@ -1,4 +1,4 @@
-name: Build the Hebrew edition
+name: Build ZapFast Plus
 
 # Upstream main with the pull requests in compose/prs.txt merged over it
 # and the patches in compose/ applied (compose/compose.sh), built for Linux
@@ -63,24 +63,24 @@ jobs:
             build=false
           fi
           echo "build=$build" >> "$GITHUB_OUTPUT"
-          echo "tag=he-$(date -u +%Y%m%d)-$key" >> "$GITHUB_OUTPUT"
+          echo "tag=plus-$(date -u +%Y%m%d)-$key" >> "$GITHUB_OUTPUT"
       - name: Merge the pull requests over upstream main
         if: steps.key.outputs.build == 'true'
         run: |
           git clone --quiet --filter=blob:none https://github.com/crmne/zapfast.git src
           bash he/compose/compose.sh src composed.md
-          git -C src archive --format=tar.gz --prefix=zapfast/ -o "$PWD/zapfast-he-source.tar.gz" HEAD
+          git -C src archive --format=tar.gz --prefix=zapfast/ -o "$PWD/zapfast-plus-source.tar.gz" HEAD
           cat he/dist/release-notes.md composed.md > release-notes.md
           {
             echo
-            echo "Composed source: \`$(git -C src rev-parse --short=10 HEAD)\`, in \`zapfast-he-source.tar.gz\`."
+            echo "Composed source: \`$(git -C src rev-parse --short=10 HEAD)\`, in \`zapfast-plus-source.tar.gz\`."
           } >> release-notes.md
       - uses: actions/upload-artifact@v7
         if: steps.key.outputs.build == 'true'
         with:
           name: source
           path: |
-            zapfast-he-source.tar.gz
+            zapfast-plus-source.tar.gz
             release-notes.md
 
   # The project's own tests, on the merged source.
@@ -93,7 +93,7 @@ jobs:
       - uses: actions/download-artifact@v8
         with:
           name: source
-      - run: tar xzf zapfast-he-source.tar.gz
+      - run: tar xzf zapfast-plus-source.tar.gz
       - name: GUI build dependencies
         run: |
           sudo apt-get update
@@ -124,7 +124,7 @@ jobs:
       - uses: actions/download-artifact@v8
         with:
           name: source
-      - run: tar xzf zapfast-he-source.tar.gz
+      - run: tar xzf zapfast-plus-source.tar.gz
       - uses: dtolnay/rust-toolchain@stable
       - name: Build
         working-directory: zapfast
@@ -132,10 +132,10 @@ jobs:
           ZAPFAST_SEPARATE_COPY: '1'
         run: cargo build --locked --release
       # No zapfast-portable.txt: without it the app does not replace itself
-      # with an upstream release, which has no Hebrew.
+      # with an upstream release, which lacks the extra windows.
       - name: Package
         run: |
-          name=zapfast-he-linux-x86_64
+          name=zapfast-plus-linux-x86_64
           mkdir "$name"
           cp zapfast/target/release/zapfast zapfast/LICENSE zapfast/THIRD-PARTY-NOTICES.md \
             zapfast/packaging/icons/zapfast.svg "$name/"
@@ -143,7 +143,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           name: linux
-          path: zapfast-he-linux-x86_64.tar.gz
+          path: zapfast-plus-linux-x86_64.tar.gz
 
   # Unsigned: Windows SmartScreen warns before the first run.
   windows:
@@ -162,7 +162,7 @@ jobs:
       - uses: actions/download-artifact@v8
         with:
           name: source
-      - run: tar xzf zapfast-he-source.tar.gz
+      - run: tar xzf zapfast-plus-source.tar.gz
       - uses: dtolnay/rust-toolchain@stable
       # PowerShell, as in upstream's release workflow: its PATH finds
       # Strawberry Perl, which the vendored OpenSSL build needs. Git Bash's
@@ -175,16 +175,16 @@ jobs:
       # an upstream release.
       - name: Package
         run: |
-          name=ZapFast-Hebrew
+          name=ZapFast-Plus
           mkdir "$name"
           cp zapfast/target/x86_64-pc-windows-msvc/release/zapfast.exe \
             zapfast/LICENSE zapfast/THIRD-PARTY-NOTICES.md "$name/"
           cp he/dist/windows-readme.txt "$name/README-HE.txt"
-          7z a ZapFast-Hebrew-Windows-x64.zip "$name"
+          7z a ZapFast-Plus-Windows-x64.zip "$name"
       - uses: actions/upload-artifact@v7
         with:
           name: windows
-          path: ZapFast-Hebrew-Windows-x64.zip
+          path: ZapFast-Plus-Windows-x64.zip
 
   # The Linux build packaged as a Flatpak under its own id, so it installs
   # beside the official rocks.zapfast.ZapFast with its own data
@@ -205,32 +205,32 @@ jobs:
           name: linux
       - name: Unpack the Linux build
         run: |
-          tar xzf zapfast-he-linux-x86_64.tar.gz -C compose/flatpak
-          mv compose/flatpak/zapfast-he-linux-x86_64 compose/flatpak/built
+          tar xzf zapfast-plus-linux-x86_64.tar.gz -C compose/flatpak
+          mv compose/flatpak/zapfast-plus-linux-x86_64 compose/flatpak/built
       - uses: flatpak/flatpak-github-actions/flatpak-builder@v6
         with:
-          manifest-path: compose/flatpak/io.github.musicode1.ZapFastHebrew.yml
-          bundle: ZapFast-Hebrew-x86_64.flatpak
+          manifest-path: compose/flatpak/io.github.musicode1.ZapFastPlus.yml
+          bundle: ZapFast-Plus-x86_64.flatpak
           cache: false
           upload-artifact: false
       - uses: actions/upload-artifact@v7
         with:
           name: flatpak
-          path: ZapFast-Hebrew-x86_64.flatpak
+          path: ZapFast-Plus-x86_64.flatpak
           if-no-files-found: error
 
   # The Linux build as an AppImage, which carries no libraries of its own, as
   # upstream's does not. It keeps the Linux build's data folders, and its
   # update information points at this repository's releases, so AppImage
-  # updaters fetch the next Hebrew build. ZapFast itself offers only a newer
-  # upstream release, which is built from main and so has Hebrew too.
+  # updaters fetch the next ZapFast Plus build. ZapFast itself offers only a
+  # newer upstream release, which lacks the extra windows.
   appimage:
     needs: [compose, linux]
     if: needs.compose.outputs.build == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     env:
-      UPDATE_INFORMATION: gh-releases-zsync|${{ github.repository_owner }}|zapfast|latest|ZapFast-Hebrew-x86_64.AppImage.zsync
+      UPDATE_INFORMATION: gh-releases-zsync|${{ github.repository_owner }}|zapfast|latest|ZapFast-Plus-x86_64.AppImage.zsync
     steps:
       - uses: actions/checkout@v7
         with:
@@ -257,10 +257,10 @@ jobs:
       - name: Package
         run: |
           set -euo pipefail
-          id=io.github.musicode1.ZapFastHebrew
-          tar xzf zapfast-he-linux-x86_64.tar.gz
-          install -Dm755 zapfast-he-linux-x86_64/zapfast AppDir/usr/bin/zapfast
-          install -Dm644 zapfast-he-linux-x86_64/zapfast.svg "AppDir/usr/share/icons/hicolor/scalable/apps/$id.svg"
+          id=io.github.musicode1.ZapFastPlus
+          tar xzf zapfast-plus-linux-x86_64.tar.gz
+          install -Dm755 zapfast-plus-linux-x86_64/zapfast AppDir/usr/bin/zapfast
+          install -Dm644 zapfast-plus-linux-x86_64/zapfast.svg "AppDir/usr/share/icons/hicolor/scalable/apps/$id.svg"
           mkdir -p AppDir/usr/share/applications
           sed 's/^StartupWMClass=.*/StartupWMClass=zapfast/' "compose/flatpak/$id.desktop" \
             > "AppDir/usr/share/applications/$id.desktop"
@@ -270,22 +270,22 @@ jobs:
           ln -s "$id.svg" AppDir/.DirIcon
           ln -s usr/bin/zapfast AppDir/AppRun
           ARCH=x86_64 APPIMAGE_EXTRACT_AND_RUN=1 ./appimagetool --no-appstream \
-            --runtime-file runtime -u "$UPDATE_INFORMATION" AppDir ZapFast-Hebrew-x86_64.AppImage
+            --runtime-file runtime -u "$UPDATE_INFORMATION" AppDir ZapFast-Plus-x86_64.AppImage
       # Runners have no FUSE, so it unpacks itself to run.
       - name: Run the AppImage
         run: |
           set -euo pipefail
-          ./ZapFast-Hebrew-x86_64.AppImage --appimage-extract-and-run --version |
+          ./ZapFast-Plus-x86_64.AppImage --appimage-extract-and-run --version |
             grep -Ex 'zapfast [0-9]+\.[0-9]+\.[0-9]+.*'
-          found=$(./ZapFast-Hebrew-x86_64.AppImage --appimage-updateinformation)
+          found=$(./ZapFast-Plus-x86_64.AppImage --appimage-updateinformation)
           test "$found" = "$UPDATE_INFORMATION" || { echo "Update information: $found" >&2; exit 1; }
-          test -s ZapFast-Hebrew-x86_64.AppImage.zsync
+          test -s ZapFast-Plus-x86_64.AppImage.zsync
       - uses: actions/upload-artifact@v7
         with:
           name: appimage
           path: |
-            ZapFast-Hebrew-x86_64.AppImage
-            ZapFast-Hebrew-x86_64.AppImage.zsync
+            ZapFast-Plus-x86_64.AppImage
+            ZapFast-Plus-x86_64.AppImage.zsync
           if-no-files-found: error
 
   # One app for Apple silicon and Intel, bundled by upstream's script, in a
@@ -307,7 +307,7 @@ jobs:
       - uses: actions/download-artifact@v8
         with:
           name: source
-      - run: tar xzf zapfast-he-source.tar.gz
+      - run: tar xzf zapfast-plus-source.tar.gz
       - uses: dtolnay/rust-toolchain@stable
       # The two release builds fill most of the runner's disk, as in
       # upstream's release workflow.
@@ -331,8 +331,8 @@ jobs:
           ln -s /Applications image/Applications
           cp he/dist/macos-readme.txt image/README-HE.txt
           cp zapfast/LICENSE zapfast/THIRD-PARTY-NOTICES.md image/
-          hdiutil create -volname "ZapFast Hebrew" -srcfolder image -fs HFS+ -format UDZO \
-            -ov ZapFast-Hebrew-macOS.dmg
+          hdiutil create -volname "ZapFast Plus" -srcfolder image -fs HFS+ -format UDZO \
+            -ov ZapFast-Plus-macOS.dmg
       # The app as it comes out of the disk image: its signature, both
       # architectures, the microphone and camera permissions, and a start
       # with an empty home that lasts.
@@ -341,7 +341,7 @@ jobs:
           set -euo pipefail
           mount="$RUNNER_TEMP/dmg"
           mkdir "$mount"
-          hdiutil attach ZapFast-Hebrew-macOS.dmg -readonly -nobrowse -mountpoint "$mount"
+          hdiutil attach ZapFast-Plus-macOS.dmg -readonly -nobrowse -mountpoint "$mount"
           app="$mount/ZapFast.app"
           codesign --verify --strict --deep "$app"
           lipo "$app/Contents/MacOS/zapfast" -verify_arch x86_64 arm64
@@ -367,7 +367,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           name: macos
-          path: ZapFast-Hebrew-macOS.dmg
+          path: ZapFast-Plus-macOS.dmg
           if-no-files-found: error
 
   release:
@@ -386,14 +386,14 @@ jobs:
       - name: Publish
         run: |
           gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
-            --title "ZapFast בעברית ($TAG)" --notes-file release-notes.md --latest \
-            ZapFast-Hebrew-Windows-x64.zip ZapFast-Hebrew-macOS.dmg \
-            ZapFast-Hebrew-x86_64.AppImage ZapFast-Hebrew-x86_64.AppImage.zsync \
-            zapfast-he-linux-x86_64.tar.gz ZapFast-Hebrew-x86_64.flatpak zapfast-he-source.tar.gz
+            --title "ZapFast Plus ($TAG)" --notes-file release-notes.md --latest \
+            ZapFast-Plus-Windows-x64.zip ZapFast-Plus-macOS.dmg \
+            ZapFast-Plus-x86_64.AppImage ZapFast-Plus-x86_64.AppImage.zsync \
+            zapfast-plus-linux-x86_64.tar.gz ZapFast-Plus-x86_64.flatpak zapfast-plus-source.tar.gz
       - name: Keep the five newest releases
         run: |
           gh release list --repo "$GITHUB_REPOSITORY" --limit 100 --json tagName,createdAt \
-            --jq 'map(select(.tagName | startswith("he-"))) | sort_by(.createdAt) | reverse | .[5:] | .[].tagName' |
+            --jq 'map(select(.tagName | test("^(he|plus)-"))) | sort_by(.createdAt) | reverse | .[5:] | .[].tagName' |
             while read -r tag; do
               gh release delete "$tag" --repo "$GITHUB_REPOSITORY" --cleanup-tag --yes
             done

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds the Hebrew edition's source tree in a clone of crmne/zapfast:
+# Builds ZapFast Plus's source tree in a clone of crmne/zapfast:
 # upstream main, then each pull request in prs.txt that main does not have
 # yet merged in order, then the patches in patches/, then fastframe-fonts with
 # the patches in fastframe/. Conflicts, between the pull requests or with
@@ -88,7 +88,7 @@ for patch in "${patches[@]}"; do
   git apply --3way --whitespace=nowarn "$patch"
 done
 if ((${#patches[@]})); then
-  git commit --quiet -am "Hebrew edition patches"
+  git commit --quiet -am "ZapFast Plus patches"
 fi
 {
   echo
@@ -121,7 +121,7 @@ if ((${#ff_patches[@]})); then
   mv "$work"/fastframe-fonts-[0-9]* he-vendor/fastframe-fonts
   cat >> Cargo.toml <<EOF
 
-# The Hebrew edition's fastframe-fonts: crmne/fastframe $tag with the patches
+# ZapFast Plus's fastframe-fonts: crmne/fastframe $tag with the patches
 # in zapfast-he's compose/fastframe, vendored by compose/compose.sh.
 [patch."$fastframe"]
 fastframe-fonts = { path = "he-vendor/fastframe-fonts" }
@@ -129,7 +129,7 @@ EOF
   # Writes the patch into Cargo.lock and leaves every other package as it is.
   RUSTUP_TOOLCHAIN=stable cargo metadata --quiet --format-version 1 > /dev/null
   git add -- he-vendor/fastframe-fonts Cargo.toml Cargo.lock
-  git commit --quiet -m "Hebrew edition: fastframe-fonts $tag with patches"
+  git commit --quiet -m "ZapFast Plus: fastframe-fonts $tag with patches"
   echo "fastframe-fonts: $tag with $(cd "$here/fastframe" && ls -- *.patch | tr '\n' ' ')" >> "$notes"
 fi
 echo "Composed $(git rev-parse --short=10 HEAD)"
