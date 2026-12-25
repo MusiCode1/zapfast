@@ -878,7 +878,6 @@ impl Shell {
         }
         app.background_frame(ctx);
         app.window_logic(ctx);
-        zapfast::app::windows::logic(ctx);
         #[cfg(all(unix, not(target_os = "macos")))]
         self.links.drive(ctx, frame);
         #[cfg(target_os = "windows")]

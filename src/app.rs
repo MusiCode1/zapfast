@@ -2325,6 +2325,7 @@ impl App {
 
     /// Restores the active account's remembered chat draft into the window composer.
     fn restore_composer(&mut self) {
+        crate::app::windows::restoring(self);
         // Whatever the composer held is not a link's text any more.
         self.prefilled = None;
         if let Some(id) = self.open_chat.clone() {
@@ -4817,6 +4818,9 @@ impl App {
     }
 
     pub(crate) fn apply_backend_event(&mut self, event: Event, live: bool) {
+        let Some(event) = crate::app::windows::claim(self, event) else {
+            return;
+        };
         match event {
             Event::StorageStats {
                 stats,
@@ -7941,6 +7945,9 @@ impl App {
 
     /// Opens an eligible chat, parking the previous draft and restoring this chat's composer.
     fn open_chat(&mut self, id: ChatId) {
+        if crate::app::windows::elsewhere(self, &id) {
+            return;
+        }
         // Community parent containers are browsed in Communities, not opened as conversations.
         if self
             .chat(&id)
@@ -9128,6 +9135,9 @@ impl App {
 
     /// Applies one model action after drawing the views, respecting the app lock and account state.
     fn apply(&mut self, action: Action, ctx: &egui::Context) {
+        let Some(action) = crate::app::windows::redirect(self, action) else {
+            return;
+        };
         self.all_unread_stale = true;
         if self.app_lock.is_locked() && !allowed_while_locked(&action) {
             // A clicked notification opens its message once unlocked, and a

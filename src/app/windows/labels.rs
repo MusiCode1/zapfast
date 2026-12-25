@@ -20,6 +20,14 @@ pub fn open_account(locale: Locale, name: &str) -> String {
     }
 }
 
+/// Said when a window cannot be opened.
+pub fn open_failed(locale: Locale) -> &'static str {
+    match locale {
+        Locale::Hebrew => "לא ניתן לפתוח חלון חדש",
+        _ => "Could not open a new window",
+    }
+}
+
 /// An extra window's title, after what it shows.
 pub fn title(shows: &str) -> String {
     if shows.is_empty() {
@@ -45,6 +53,8 @@ mod tests {
             open_account(Locale::English, "Work"),
             "Open Work in new window"
         );
+        assert_eq!(open_failed(Locale::Hebrew), "לא ניתן לפתוח חלון חדש");
+        assert_eq!(open_failed(Locale::English), "Could not open a new window");
     }
 
     #[test]

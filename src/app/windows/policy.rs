@@ -17,11 +17,13 @@ pub enum Kind {
     Account,
 }
 
-/// Asked for from a menu.
+/// Asked for from a menu, or by a window that opened a chat shown elsewhere.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Request {
     Chat { account: AccountId, chat: ChatId },
     Account(AccountId),
+    /// Bring forward the window that shows a chat.
+    Focus(Holder),
 }
 
 /// What the main window shows.
@@ -64,7 +66,16 @@ pub enum Decision {
         take_from: Option<Holder>,
     },
     Focus(WindowId),
+    FocusMain,
     Ignore,
+}
+
+/// A chat on screen, and where.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Held {
+    pub holder: Holder,
+    pub account: AccountId,
+    pub chat: ChatId,
 }
 
 /// The size a new window opens at, in points.
@@ -110,6 +121,14 @@ pub fn decide(request: &Request, main: &Main, windows: &[Window]) -> Decision {
                 take_from,
             }
         }
+        Request::Focus(Holder::Main) => Decision::FocusMain,
+        Request::Focus(Holder::Window(id)) => {
+            if windows.iter().any(|window| window.id == *id) {
+                Decision::Focus(*id)
+            } else {
+                Decision::Ignore
+            }
+        }
         Request::Account(account) => {
             if !main.accounts.contains(account) || main.active.as_ref() == Some(account) {
                 return Decision::Ignore;
@@ -128,6 +147,15 @@ pub fn decide(request: &Request, main: &Main, windows: &[Window]) -> Decision {
             }
         }
     }
+}
+
+/// Where else than `me` the chat is on screen. A chat is open in one
+/// window at a time, since each window keeps its own composer for it:
+/// opening it in a second one brings the first forward instead.
+pub fn holder(held: &[Held], me: Holder, account: &AccountId, chat: &str) -> Option<Holder> {
+    held.iter()
+        .find(|held| held.holder != me && &held.account == account && held.chat == chat)
+        .map(|held| held.holder)
 }
 
 /// The windows to close now, in the order given.
@@ -346,6 +374,50 @@ mod tests {
             ..screen()
         };
         assert!(stale(&no_chat, &windows).is_empty());
+    }
+
+    #[test]
+    fn a_chat_shown_elsewhere_is_found_there_and_not_here() {
+        let held = [
+            Held {
+                holder: Holder::Main,
+                account: id("1"),
+                chat: "ada".to_owned(),
+            },
+            Held {
+                holder: Holder::Window(3),
+                account: id("1"),
+                chat: "bob".to_owned(),
+            },
+        ];
+        assert_eq!(
+            holder(&held, Holder::Window(3), &id("1"), "ada"),
+            Some(Holder::Main)
+        );
+        assert_eq!(
+            holder(&held, Holder::Main, &id("1"), "bob"),
+            Some(Holder::Window(3))
+        );
+        assert_eq!(holder(&held, Holder::Main, &id("1"), "ada"), None);
+        assert_eq!(holder(&held, Holder::Window(3), &id("1"), "bob"), None);
+        assert_eq!(holder(&held, Holder::Window(3), &id("2"), "ada"), None);
+    }
+
+    #[test]
+    fn bringing_a_window_forward() {
+        let windows = [window(4, Kind::Chat, "1", Some("bob"))];
+        assert_eq!(
+            decide(&Request::Focus(Holder::Window(4)), &screen(), &windows),
+            Decision::Focus(4)
+        );
+        assert_eq!(
+            decide(&Request::Focus(Holder::Window(5)), &screen(), &windows),
+            Decision::Ignore
+        );
+        assert_eq!(
+            decide(&Request::Focus(Holder::Main), &screen(), &windows),
+            Decision::FocusMain
+        );
     }
 
     #[test]
