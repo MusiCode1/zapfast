@@ -1,8 +1,8 @@
 diff --git a/src/app.rs b/src/app.rs
-index da334f29b1bef6b9eed526bebf3f9116fb8e5e80..57722c263973845860d285194e3bbcde9fb500e8 100644
+index 979310c195962207176488205e80ed65b2334d04..7e4f0f51658d6b1eed46d96fa38d22ce64dacde4 100644
 --- a/src/app.rs
 +++ b/src/app.rs
-@@ -2342,6 +2342,7 @@ impl App {
+@@ -2453,6 +2453,7 @@ impl App {
  
      /// Restores the active account's remembered chat draft into the window composer.
      fn restore_composer(&mut self) {
@@ -10,7 +10,7 @@ index da334f29b1bef6b9eed526bebf3f9116fb8e5e80..57722c263973845860d285194e3bbcde
          // Whatever the composer held is not a link's text any more.
          self.prefilled = None;
          if let Some(id) = self.open_chat.clone() {
-@@ -4844,6 +4845,9 @@ impl App {
+@@ -4955,6 +4956,9 @@ impl App {
      }
  
      pub(crate) fn apply_backend_event(&mut self, event: Event, live: bool) {
@@ -20,7 +20,7 @@ index da334f29b1bef6b9eed526bebf3f9116fb8e5e80..57722c263973845860d285194e3bbcde
          match event {
              Event::StorageStats {
                  stats,
-@@ -7963,6 +7967,9 @@ impl App {
+@@ -8212,6 +8216,9 @@ impl App {
  
      /// Opens an eligible chat, parking the previous draft and restoring this chat's composer.
      fn open_chat(&mut self, id: ChatId) {
@@ -30,7 +30,7 @@ index da334f29b1bef6b9eed526bebf3f9116fb8e5e80..57722c263973845860d285194e3bbcde
          // Community parent containers are browsed in Communities, not opened as conversations.
          if self
              .chat(&id)
-@@ -9152,6 +9159,9 @@ impl App {
+@@ -9458,6 +9465,9 @@ impl App {
  
      /// Applies one model action after drawing the views, respecting the app lock and account state.
      fn apply(&mut self, action: Action, ctx: &egui::Context) {
@@ -40,7 +40,7 @@ index da334f29b1bef6b9eed526bebf3f9116fb8e5e80..57722c263973845860d285194e3bbcde
          self.all_unread_stale = true;
          if self.app_lock.is_locked() && !allowed_while_locked(&action) {
              // A clicked notification opens its message once unlocked, and a
-@@ -13168,6 +13178,9 @@ impl App {
+@@ -13475,6 +13485,9 @@ impl App {
      /// window: media stops, a recording is discarded, the locked-chats folder
      /// closes, and notifications already on the desktop are withdrawn.
      pub fn lock_app(&mut self) {
@@ -50,7 +50,7 @@ index da334f29b1bef6b9eed526bebf3f9116fb8e5e80..57722c263973845860d285194e3bbcde
          if self.settings.app_lock_hash.is_none() || self.app_lock.is_locked() {
              return;
          }
-@@ -15487,6 +15500,7 @@ fn notification_eligible(chat: &Chat, now: i64, message_at: i64) -> bool {
+@@ -15930,6 +15943,7 @@ fn notification_eligible(chat: &Chat, now: i64, message_at: i64, for_us: bool) -
  
  mod calls;
  pub use calls::CallPerson;
@@ -60,10 +60,10 @@ index da334f29b1bef6b9eed526bebf3f9116fb8e5e80..57722c263973845860d285194e3bbcde
  fn composer_char_range(text: &str, start: usize, end: usize) -> Option<String> {
 diff --git a/src/app/windows/actions.rs b/src/app/windows/actions.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..be988649518ac88e9c1d8f182dff664bfe6b0779
+index 0000000000000000000000000000000000000000..e6987e09f18d9c4c82f66e8e75eb2df259e8b2fb
 --- /dev/null
 +++ b/src/app/windows/actions.rs
-@@ -0,0 +1,227 @@
+@@ -0,0 +1,229 @@
 +//! Which of an extra window's actions the main window carries out instead.
 +//! Pure: it reads an action and says where it goes.
 +//!
@@ -117,6 +117,7 @@ index 0000000000000000000000000000000000000000..be988649518ac88e9c1d8f182dff664b
 +        | Action::ReloadThemes
 +        | Action::OpenThemesFolder
 +        | Action::SettingsChanged
++        | Action::CheckForUpdates
 +        | Action::SetStartWithSystem(_)
 +        | Action::SetNotificationSound { .. }
 +        | Action::PickNotificationSound { .. }
@@ -209,6 +210,7 @@ index 0000000000000000000000000000000000000000..be988649518ac88e9c1d8f182dff664b
 +        assert_eq!(route(&Action::Quit), Route::Main { show: false });
 +        assert_eq!(route(&Action::LockApp), Route::Main { show: false });
 +        assert_eq!(route(&Action::ZoomBy(0.1)), Route::Main { show: false });
++        assert_eq!(route(&Action::CheckForUpdates), Route::Main { show: false });
 +        assert_eq!(route(&Action::AddAccount), Route::Main { show: true });
 +        assert_eq!(
 +            route(&Action::RemoveAccount(AccountId("2".into()))),
@@ -293,10 +295,10 @@ index 0000000000000000000000000000000000000000..be988649518ac88e9c1d8f182dff664b
 +}
 diff --git a/src/app/windows/events.rs b/src/app/windows/events.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..bc10ad483259f514760a600fa51a7b25017c4188
+index 0000000000000000000000000000000000000000..446a9d08f84e6e847bb6fe93b01249bf1b313a73
 --- /dev/null
 +++ b/src/app/windows/events.rs
-@@ -0,0 +1,496 @@
+@@ -0,0 +1,543 @@
 +//! Which window an event from an account's worker belongs to. Pure: it
 +//! reads an event and what a window is waiting for, and changes nothing.
 +//!
@@ -359,9 +361,14 @@ index 0000000000000000000000000000000000000000..bc10ad483259f514760a600fa51a7b25
 +        // chat's messages and its scroll as the main window would.
 +        Event::Picked { chat, .. }
 +        | Event::SendRefused { chat, .. }
++        | Event::EditRefused { chat, .. }
 +        | Event::ChatHits { chat, .. }
 +        | Event::Messages { chat, .. }
 +        | Event::HistoryUnavailable { chat, .. } => shows(chat),
++        // It names its search by number alone.
++        Event::ChatSearchFailed(request) => {
++            app.chat_search_pending && app.chat_search_request == *request
++        }
 +        Event::Gifs { request, .. } => app.gif_pending && app.gif_request == *request,
 +        Event::LinkPreview { url, .. } => app.composer_preview.as_ref().is_some_and(|asked| {
 +            &asked.account == view.account
@@ -451,9 +458,16 @@ index 0000000000000000000000000000000000000000..bc10ad483259f514760a600fa51a7b25
 +            chat: chat.clone(),
 +            id: id.clone(),
 +        }),
-+        Event::ChatCleared { chat, through } => Some(Event::ChatCleared {
++        Event::ChatCleared {
++            chat,
++            through,
++            delete_starred,
++            kept_starred,
++        } => Some(Event::ChatCleared {
 +            chat: chat.clone(),
 +            through: *through,
++            delete_starred: *delete_starred,
++            kept_starred: *kept_starred,
 +        }),
 +        Event::Receipts(receipts) => Some(Event::Receipts(receipts.clone())),
 +        Event::GroupInviteLink {
@@ -557,11 +571,39 @@ index 0000000000000000000000000000000000000000..bc10ad483259f514760a600fa51a7b25
 +            query: "hi".to_owned(),
 +            from: None,
 +            until: None,
++            request: 1,
 +            messages: Vec::new(),
 +            truncated: false,
 +        };
 +        assert!(wants(&view(&app, &account, Some("ada")), &hits));
 +        assert!(!wants(&view(&app, &account, Some("bob")), &hits));
++    }
++
++    #[test]
++    fn a_failed_chat_search_goes_to_the_window_waiting_for_it() {
++        let mut app = app();
++        let account = account();
++        let failed = Event::ChatSearchFailed(7);
++        app.chat_search_request = 7;
++        assert!(!wants(&view(&app, &account, Some("ada")), &failed));
++        app.chat_search_pending = true;
++        assert!(wants(&view(&app, &account, Some("ada")), &failed));
++        app.chat_search_request = 8;
++        assert!(!wants(&view(&app, &account, Some("ada")), &failed));
++    }
++
++    #[test]
++    fn a_refused_edit_goes_where_the_chat_is() {
++        let app = app();
++        let account = account();
++        let refused = Event::EditRefused {
++            chat: "ada".to_owned(),
++            id: "m".to_owned(),
++            text: "new".to_owned(),
++        };
++        assert!(wants(&view(&app, &account, Some("ada")), &refused));
++        assert!(!wants(&view(&app, &account, Some("bob")), &refused));
++        assert!(!wants(&view(&app, &account, None), &refused));
 +    }
 +
 +    #[test]
@@ -647,12 +689,19 @@ index 0000000000000000000000000000000000000000..bc10ad483259f514760a600fa51a7b25
 +        let cleared = Event::ChatCleared {
 +            chat: "ada".to_owned(),
 +            through: 5,
++            delete_starred: false,
++            kept_starred: true,
 +        };
 +        assert!(shares(&view(&app, &account, None), &cleared));
 +        assert!(shares(&view(&app, &account, Some("bob")), &cleared));
 +        assert!(matches!(
 +            copy(&cleared),
-+            Some(Event::ChatCleared { chat, through: 5 }) if chat == "ada"
++            Some(Event::ChatCleared {
++                chat,
++                through: 5,
++                delete_starred: false,
++                kept_starred: true,
++            }) if chat == "ada"
 +        ));
 +    }
 +
@@ -1751,10 +1800,10 @@ index 0000000000000000000000000000000000000000..d2cdd6367a6ad56461a26648ec878403
 +}
 diff --git a/src/app/windows/shell.rs b/src/app/windows/shell.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..e446a9e72eafc5c2569557c257556d72c03412d1
+index 0000000000000000000000000000000000000000..e8d6536299526bdcde368310398be91888881302
 --- /dev/null
 +++ b/src/app/windows/shell.rs
-@@ -0,0 +1,1235 @@
+@@ -0,0 +1,1236 @@
 +//! Runs the extra windows. Each one is a second [`App`], drawn in an egui
 +//! viewport of its own. The account it shows stays in the main window's
 +//! list, where the roster, the tray and the events go on finding it, and is
@@ -2550,13 +2599,14 @@ index 0000000000000000000000000000000000000000..e446a9e72eafc5c2569557c257556d72
 +            0,
 +            main.waker.clone(),
 +        );
-+        // What the window numbers (staged files, GIF searches, the info
-+        // panel's lists) is answered by number through the main window's
-+        // events, so it numbers far from the main window and from every
-+        // other window.
++        // What the window numbers (staged files, GIF searches, searches in
++        // the chat, the info panel's lists) is answered by number through
++        // the main window's events, so it numbers far from the main window
++        // and from every other window.
 +        let base = (id + 1) << 40;
 +        app.next_pending_id = base;
 +        app.gif_request = base;
++        app.chat_search_request = base;
 +        app.info_media_request = base;
 +        Some(Extra {
 +            id,
@@ -2991,7 +3041,7 @@ index 0000000000000000000000000000000000000000..e446a9e72eafc5c2569557c257556d72
 +        .with_decorations(!fastframe_titlebar::enabled())
 +}
 diff --git a/src/main.rs b/src/main.rs
-index 19ec1a5a7e3f6dce44615300a72df605f9504d4d..d7f3c0e0a864d75137fa218fb9ce5a0e70991753 100644
+index 7d89f9667bdd46675e033804456b9f7447bf9124..cd19c9316caa042bc09a6e9aa1ae2f57cca00427 100644
 --- a/src/main.rs
 +++ b/src/main.rs
 @@ -861,6 +861,7 @@ impl eframe::App for Shell {
@@ -3002,15 +3052,15 @@ index 19ec1a5a7e3f6dce44615300a72df605f9504d4d..d7f3c0e0a864d75137fa218fb9ce5a0e
          self.app.save_state();
      }
  }
-@@ -876,6 +877,7 @@ impl Shell {
+@@ -891,6 +892,7 @@ impl Shell {
              tour.drive(app, ctx);
          }
          app.background_frame(ctx);
 +        zapfast::app::windows::logic(app, ctx);
-         app.window_logic(ctx);
-         #[cfg(all(unix, not(target_os = "macos")))]
-         self.links.drive(ctx, frame);
-@@ -928,6 +930,7 @@ impl Shell {
+         let hovering = ctx.input(|input| !input.raw.hovered_files.is_empty());
+         #[cfg(target_os = "macos")]
+         {
+@@ -968,6 +970,7 @@ impl Shell {
              egui::Popup::open_id(ui.ctx(), popup);
          }
          app.frame_ui(ui);
@@ -3031,10 +3081,10 @@ index c8b431e118c4084a085b9fd2aab54d4f819730d7..0de47939420e9029318c108e0f6bddc3
              if widgets::menu_item(
                  ui,
 diff --git a/src/ui/chats.rs b/src/ui/chats.rs
-index 42b9a5fd8993559f667b46ef877b9502b123ddef..efa5a748d1111074b2b2b16e7765e1262a495052 100644
+index 3209438633d7f8a16aa2fb606ba312f376d13ebf..00c0b941cc6e27573775e5f7e57c372ab8c27b57 100644
 --- a/src/ui/chats.rs
 +++ b/src/ui/chats.rs
-@@ -2835,6 +2835,7 @@ fn compact_badge_center(avatar: Rect) -> egui::Pos2 {
+@@ -2869,6 +2869,7 @@ fn compact_badge_center(avatar: Rect) -> egui::Pos2 {
  }
  
  fn context_menu(app: &mut App, ui: &mut fastframe_ui::MenuUi<'_>, chat: &Chat) {
