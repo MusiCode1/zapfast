@@ -396,7 +396,7 @@ fn unlock_locked_chats(app: &mut App, ui: &mut egui::Ui) {
     let local_code_hint = crate::i18n::gettext(app.locale, "Local code");
     let entry = ui
         .add(
-            egui::TextEdit::singleline(&mut app.chat_lock_entry)
+            super::widgets::one_line(&mut app.chat_lock_entry)
                 .id(entry_id)
                 .password(true)
                 .bidi_hint_text(ui, &*local_code_hint, egui::FontSelection::Default)
@@ -409,7 +409,7 @@ fn unlock_locked_chats(app: &mut App, ui: &mut egui::Ui) {
     if setup {
         let confirm_code_hint = crate::i18n::gettext(app.locale, "Confirm code");
         ui.add(
-            egui::TextEdit::singleline(&mut app.chat_lock_confirm)
+            super::widgets::one_line(&mut app.chat_lock_confirm)
                 .id(confirm_id)
                 .password(true)
                 .bidi_hint_text(ui, &*confirm_code_hint, egui::FontSelection::Default)
@@ -1524,11 +1524,12 @@ fn confirm_clear_chat(app: &mut App, ui: &mut egui::Ui, id: &str) {
         "This clears every message in your chat with {name}, including downloaded media, on this computer and on your phone. The chat itself stays. It cannot be undone.",
     )
     .replace("{name}", &name);
+    let starred = crate::i18n::gettext(locale, "Starred messages are kept.");
     confirm_destructive(
         app,
         ui,
         &crate::i18n::gettext(locale, "Clear chat?"),
-        &[&body],
+        &[&body, &starred],
         &crate::i18n::gettext(locale, "Clear chat"),
         [Action::ClearChat(id.to_owned())],
     );
@@ -1796,7 +1797,7 @@ fn sticker_maker(app: &mut App, ui: &mut egui::Ui) {
         .show(ui, |ui| {
             let hint = crate::i18n::gettext(locale, "Emojis that describe it, like 😂 or ❤️");
             ui.add(
-                egui::TextEdit::singleline(&mut draft.emojis)
+                super::widgets::one_line(&mut draft.emojis)
                     .id(egui::Id::unique("sticker-maker-emojis"))
                     .bidi_hint_text(
                         ui,
@@ -2346,7 +2347,7 @@ fn pair_with_phone(app: &mut App, ui: &mut egui::Ui) {
                 );
                 theme::text(ui, "+", theme::semibold(16.0), palette.secondary);
                 let response = ui.add(
-                    egui::TextEdit::singleline(&mut app.pair_phone)
+                    super::widgets::one_line(&mut app.pair_phone)
                         .id(id)
                         .bidi_hint_text(
                             ui,
@@ -2444,7 +2445,7 @@ fn new_contact(app: &mut App, ui: &mut egui::Ui) {
     };
     macro_rules! edit {
         ($ui:expr, $buffer:expr, $salt:literal, $hint:expr, $width:expr) => {
-            egui::TextEdit::singleline($buffer)
+            super::widgets::one_line($buffer)
                 .id(egui::Id::unique($salt))
                 .bidi_hint_text(
                     $ui,
@@ -2502,7 +2503,7 @@ fn new_contact(app: &mut App, ui: &mut egui::Ui) {
                         first_name_hint.as_ref(),
                         half
                     )
-                    .align(egui::Align2([first_align, egui::Align::TOP]))
+                    .align(egui::Align2([first_align, egui::Align::Center]))
                     .layouter(&mut layouter),
                 )
                 .bidi_hint(&first_name_hint)
@@ -2516,7 +2517,7 @@ fn new_contact(app: &mut App, ui: &mut egui::Ui) {
                         surname_hint.as_ref(),
                         half
                     )
-                    .align(egui::Align2([last_align, egui::Align::TOP]))
+                    .align(egui::Align2([last_align, egui::Align::Center]))
                     .layouter(&mut layouter),
                 )
                 .bidi_hint(&surname_hint)

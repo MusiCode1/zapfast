@@ -793,13 +793,14 @@ impl Windows {
             0,
             main.waker.clone(),
         );
-        // What the window numbers (staged files, GIF searches, the info
-        // panel's lists) is answered by number through the main window's
-        // events, so it numbers far from the main window and from every
-        // other window.
+        // What the window numbers (staged files, GIF searches, searches in
+        // the chat, the info panel's lists) is answered by number through
+        // the main window's events, so it numbers far from the main window
+        // and from every other window.
         let base = (id + 1) << 40;
         app.next_pending_id = base;
         app.gif_request = base;
+        app.chat_search_request = base;
         app.info_media_request = base;
         Some(Extra {
             id,

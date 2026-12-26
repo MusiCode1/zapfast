@@ -60,9 +60,14 @@ pub fn wants(view: &View<'_>, event: &Event) -> bool {
         // chat's messages and its scroll as the main window would.
         Event::Picked { chat, .. }
         | Event::SendRefused { chat, .. }
+        | Event::EditRefused { chat, .. }
         | Event::ChatHits { chat, .. }
         | Event::Messages { chat, .. }
         | Event::HistoryUnavailable { chat, .. } => shows(chat),
+        // It names its search by number alone.
+        Event::ChatSearchFailed(request) => {
+            app.chat_search_pending && app.chat_search_request == *request
+        }
         Event::Gifs { request, .. } => app.gif_pending && app.gif_request == *request,
         Event::LinkPreview { url, .. } => app.composer_preview.as_ref().is_some_and(|asked| {
             &asked.account == view.account
@@ -152,9 +157,16 @@ pub fn copy(event: &Event) -> Option<Event> {
             chat: chat.clone(),
             id: id.clone(),
         }),
-        Event::ChatCleared { chat, through } => Some(Event::ChatCleared {
+        Event::ChatCleared {
+            chat,
+            through,
+            delete_starred,
+            kept_starred,
+        } => Some(Event::ChatCleared {
             chat: chat.clone(),
             through: *through,
+            delete_starred: *delete_starred,
+            kept_starred: *kept_starred,
         }),
         Event::Receipts(receipts) => Some(Event::Receipts(receipts.clone())),
         Event::GroupInviteLink {
@@ -258,11 +270,39 @@ mod tests {
             query: "hi".to_owned(),
             from: None,
             until: None,
+            request: 1,
             messages: Vec::new(),
             truncated: false,
         };
         assert!(wants(&view(&app, &account, Some("ada")), &hits));
         assert!(!wants(&view(&app, &account, Some("bob")), &hits));
+    }
+
+    #[test]
+    fn a_failed_chat_search_goes_to_the_window_waiting_for_it() {
+        let mut app = app();
+        let account = account();
+        let failed = Event::ChatSearchFailed(7);
+        app.chat_search_request = 7;
+        assert!(!wants(&view(&app, &account, Some("ada")), &failed));
+        app.chat_search_pending = true;
+        assert!(wants(&view(&app, &account, Some("ada")), &failed));
+        app.chat_search_request = 8;
+        assert!(!wants(&view(&app, &account, Some("ada")), &failed));
+    }
+
+    #[test]
+    fn a_refused_edit_goes_where_the_chat_is() {
+        let app = app();
+        let account = account();
+        let refused = Event::EditRefused {
+            chat: "ada".to_owned(),
+            id: "m".to_owned(),
+            text: "new".to_owned(),
+        };
+        assert!(wants(&view(&app, &account, Some("ada")), &refused));
+        assert!(!wants(&view(&app, &account, Some("bob")), &refused));
+        assert!(!wants(&view(&app, &account, None), &refused));
     }
 
     #[test]
@@ -348,12 +388,19 @@ mod tests {
         let cleared = Event::ChatCleared {
             chat: "ada".to_owned(),
             through: 5,
+            delete_starred: false,
+            kept_starred: true,
         };
         assert!(shares(&view(&app, &account, None), &cleared));
         assert!(shares(&view(&app, &account, Some("bob")), &cleared));
         assert!(matches!(
             copy(&cleared),
-            Some(Event::ChatCleared { chat, through: 5 }) if chat == "ada"
+            Some(Event::ChatCleared {
+                chat,
+                through: 5,
+                delete_starred: false,
+                kept_starred: true,
+            }) if chat == "ada"
         ));
     }
 

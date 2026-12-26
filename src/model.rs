@@ -847,6 +847,10 @@ pub struct ChatLink {
 /// list can be told apart from a cut one.
 pub const MEDIA_LIST_LIMIT: usize = 500;
 
+/// How many matches the in-chat search lists at first, and how many more each
+/// **Show older matches** adds.
+pub const CHAT_SEARCH_PAGE: usize = 80;
+
 /// What the info panel lists for one chat: its pictures and videos, its
 /// documents, and the web links in its text, each newest first.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -3963,6 +3967,8 @@ pub enum Action {
     CloseContactEdit,
     /// Replaces the query of the open chat's search.
     ChatSearch(String),
+    /// Lists the next page of older matches in the in-chat search.
+    MoreChatHits,
     /// Restricts the in-chat search to a local calendar day.
     SetChatSearchDay(Option<jiff::civil::Date>),
     CloseChat,
@@ -4344,11 +4350,13 @@ pub enum Action {
         name: String,
     },
     /// Saves a contact through WhatsApp contact sync. `first` is the short
-    /// display name and `last` completes the full name.
+    /// display name and `last` completes the full name. `to_phone` is the
+    /// editor's "Also save to your phone's contacts" box.
     SaveContact {
         id: String,
         first: String,
         last: String,
+        to_phone: bool,
     },
     /// Checks a number, optionally saves it, and opens its chat.
     /// `to_phone` is the dialog's "Save to phone" choice; `None` uses the
@@ -4547,6 +4555,8 @@ pub enum Action {
     GoToReplied(String),
     /// Updates chat-list search text.
     Search(String),
+    /// Asks GitHub for a newer release now, whatever the setting says.
+    CheckForUpdates,
     ShowUpdate,
     CloseUpdate,
     DownloadUpdate,

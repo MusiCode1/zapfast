@@ -51,6 +51,7 @@ pub fn route(action: &Action) -> Route {
         | Action::ReloadThemes
         | Action::OpenThemesFolder
         | Action::SettingsChanged
+        | Action::CheckForUpdates
         | Action::SetStartWithSystem(_)
         | Action::SetNotificationSound { .. }
         | Action::PickNotificationSound { .. }
@@ -143,6 +144,7 @@ mod tests {
         assert_eq!(route(&Action::Quit), Route::Main { show: false });
         assert_eq!(route(&Action::LockApp), Route::Main { show: false });
         assert_eq!(route(&Action::ZoomBy(0.1)), Route::Main { show: false });
+        assert_eq!(route(&Action::CheckForUpdates), Route::Main { show: false });
         assert_eq!(route(&Action::AddAccount), Route::Main { show: true });
         assert_eq!(
             route(&Action::RemoveAccount(AccountId("2".into()))),
