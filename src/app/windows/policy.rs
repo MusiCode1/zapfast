@@ -708,11 +708,7 @@ mod tests {
             (gone, X11_TRAY, Root::Leave),
             (gone, WAYLAND_TRAY, Root::Leave),
         ] {
-            assert_eq!(
-                chat_closes(left, desktop),
-                expected,
-                "{left:?} {desktop:?}"
-            );
+            assert_eq!(chat_closes(left, desktop), expected, "{left:?} {desktop:?}");
         }
     }
 

@@ -3639,7 +3639,7 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32) {
         .as_ref()
         .filter(|place| conversation.message(&place.message).is_some());
     // The first row in view, and where it starts from the top of the view.
-    let mut first_in_view: Option<(&str, f32)> = None;
+    let mut first_in_view: Option<(String, f32)> = None;
     let mut content_top = 0.0;
     // The message a quote or search result jumped to flashes once in view.
     let jump = app
@@ -4671,7 +4671,7 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32) {
                             && before < viewport.bottom()
                         {
                             visible_day = Some((message.timestamp, day_separator_top));
-                            first_in_view = Some((message.id.as_str(), before - viewport.top()));
+                            first_in_view = Some((message.id.clone(), before - viewport.top()));
                         }
                         if before + height <= viewport.top() {
                             grew_above += measured - height;
@@ -4976,7 +4976,7 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32) {
     let scrolled = output.state.clamped_offset().y - (output.inner_rect.top() - content_top);
     let reading = first_in_view.map(|(message, top)| ReadingPlace {
         chat: chat.id.clone(),
-        message: message.to_owned(),
+        message,
         top: top - scrolled,
         resume: false,
     });

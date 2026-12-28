@@ -3141,10 +3141,9 @@ impl App {
         self.wants_focus = true;
         // egui reads macOS's maximized state only at creation, where the
         // builder's request is enough.
-        self.pending_maximize = (!cfg!(target_os = "macos")
-            && self.settings.window_maximized
-            && self.main_in_root())
-        .then(|| PendingMaximize::new(Instant::now()));
+        self.pending_maximize =
+            (!cfg!(target_os = "macos") && self.settings.window_maximized && self.main_in_root())
+                .then(|| PendingMaximize::new(Instant::now()));
         // Register transcript copy formatting once per egui context.
         ctx.add_plugin(crate::transcript::CopyAnnotator);
         self.window.attach(ctx);

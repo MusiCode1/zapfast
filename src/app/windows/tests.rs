@@ -12,8 +12,8 @@ use super::*;
 use crate::account::Account;
 use crate::app::Conversation;
 use crate::backend::{Backend, Command, LinkStatus};
-use crate::calls::{CallDirection, CallPhase, CallUpdate};
-use crate::model::{Chat, Content, Delivery, Gif, GifPage, Message};
+use crate::calls::{CallPhase, CallUpdate};
+use crate::model::{CallDirection, Chat, Content, Delivery, Gif, GifPage, Message};
 use crate::paths::AppDirs;
 use crate::settings::{AccountSettings, Settings};
 
@@ -279,11 +279,8 @@ impl Desk {
         };
         let mut input = raw_input(ViewportId::ROOT, size, front == ViewportId::ROOT, events);
         for chat in &self.app.windows.chats {
-            input
-                .viewports
-                .entry(chat.viewport())
-                .or_default()
-                .focused = Some(front == chat.viewport());
+            input.viewports.entry(chat.viewport()).or_default().focused =
+                Some(front == chat.viewport());
         }
         if std::mem::take(&mut self.told_to_close) {
             self.closed.push(ViewportId::ROOT);
@@ -1016,7 +1013,10 @@ fn on_wayland_a_chat_takes_the_place_of_the_closed_main_window() {
     // It closes: the other one is next, and the text stays.
     desk.close(cy);
     assert_eq!((desk.main, desk.made), (Main::Seen, 3));
-    assert_eq!(desk.app.drafts.get(CY).map(String::as_str), Some("later, then"));
+    assert_eq!(
+        desk.app.drafts.get(CY).map(String::as_str),
+        Some("later, then")
+    );
     assert_eq!(desk.viewport(ann), ViewportId::ROOT);
     assert_eq!(desk.shown(ann).title, "Ann");
     assert!(desk.app.windows.chats[0].focused);
