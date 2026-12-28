@@ -242,7 +242,9 @@ fn header(app: &mut App, ui: &mut egui::Ui) {
                             palette.text,
                             buttons_width,
                         );
-                    } else if app.window.page == Page::Chats && (app.show_archived || app.locked_folder) {
+                    } else if app.window.page == Page::Chats
+                        && (app.show_archived || app.locked_folder)
+                    {
                         if theme::icon_button(
                             ui,
                             super::mirror::icon(Icon::ArrowLeft, rtl),
@@ -714,7 +716,8 @@ fn macos_header(app: &mut App, ui: &mut egui::Ui) {
                         palette.text,
                         buttons_width,
                     );
-                } else if app.window.page == Page::Chats && (app.show_archived || app.locked_folder) {
+                } else if app.window.page == Page::Chats && (app.show_archived || app.locked_folder)
+                {
                     if theme::icon_button(
                         ui,
                         super::mirror::icon(Icon::ArrowLeft, super::mirror::rtl(ui.ctx())),
@@ -1443,7 +1446,8 @@ fn list(app: &mut App, ui: &mut egui::Ui) {
         ui.ctx()
             .data_mut(|data| data.insert_temp(shared_offset_id(), output.state.clamped_offset().y));
     }
-    app.window.scroll_route
+    app.window
+        .scroll_route
         .place(crate::app::ScrollPane::Chats, output.inner_rect);
     #[cfg(test)]
     ui.ctx().data_mut(|data| {
@@ -2039,7 +2043,8 @@ fn spring_load(app: &mut App, ui: &egui::Ui, chat: &ChatId, row: Rect, card: (Re
     let reachable = ui.is_enabled()
         && !app.chat_in_progress()
         && app
-            .window.drop_pointer
+            .window
+            .drop_pointer
             .and_then(|pointer| ui.ctx().layer_id_at(pointer))
             .is_none_or(|layer| layer == ui.layer_id());
     if reachable && app.spring_load(ui.ctx(), chat, row.intersect(ui.clip_rect())) {

@@ -476,7 +476,12 @@ fn alt_2_in_the_message_field_types_nothing() {
     focus_stop(&mut trace, Stop::Composer);
     let draft = trace.app.window.composer.clone();
     trace.press("Alt+2", egui::Key::Num2, alt());
-    let chat = trace.app.window.open_chat.clone().expect("the demo opens a chat");
+    let chat = trace
+        .app
+        .window
+        .open_chat
+        .clone()
+        .expect("the demo opens a chat");
     assert_eq!(
         trace.last().egui,
         Some(crate::ui::conversation::messages_list_id(&chat))
@@ -524,7 +529,12 @@ fn alt_2_without_a_chat_only_announces() {
         trace.press("Alt+2", egui::Key::Num2, alt());
         trace.assert_unchanged(from, &format!("Alt+2 without a chat on {stop:?}"));
         assert!(
-            trace.app.window.announcer.spoken().contains(&"No chat open"),
+            trace
+                .app
+                .window
+                .announcer
+                .spoken()
+                .contains(&"No chat open"),
             "{:?}",
             trace.app.window.announcer.spoken()
         );
@@ -541,7 +551,12 @@ fn a_deleted_current_message_leaves_the_cursor_on_the_next() {
     focus_stop(&mut trace, Stop::Messages);
     trace.press("Up", egui::Key::ArrowUp, egui::Modifiers::NONE);
     trace.press("Up", egui::Key::ArrowUp, egui::Modifiers::NONE);
-    let chat = trace.app.window.open_chat.clone().expect("the demo opens a chat");
+    let chat = trace
+        .app
+        .window
+        .open_chat
+        .clone()
+        .expect("the demo opens a chat");
     let messages = &trace.app.conversations[&chat].messages;
     let current = trace.app.window.message_cursor[&chat].clone();
     let at = messages
@@ -623,7 +638,12 @@ fn a_notification_clicked_while_away_keeps_the_message_list() {
     let mut trace = Trace::new(app());
     focus_stop(&mut trace, Stop::Messages);
     let before = trace.last().egui;
-    let chat = trace.app.window.open_chat.clone().expect("the demo opens a chat");
+    let chat = trace
+        .app
+        .window
+        .open_chat
+        .clone()
+        .expect("the demo opens a chat");
     let message = trace.app.conversations[&chat].messages[1].id.clone();
     trace.window("window lost", false);
     trace
@@ -675,7 +695,12 @@ fn photo_chat() -> App {
 /// Escape from an overlay opened from the message list: it closes, and
 /// the reader is back on the message it was opened from, heard once.
 fn escape_back_to_the_list(trace: &mut Trace, row: &Frame, scenario: &str) {
-    let chat = trace.app.window.open_chat.clone().expect("the demo opens a chat");
+    let chat = trace
+        .app
+        .window
+        .open_chat
+        .clone()
+        .expect("the demo opens a chat");
     let from = tap(trace, "Escape", egui::Key::Escape, egui::Modifiers::NONE);
     trace.assert_clean(from, &format!("{scenario}, closed"));
     assert_eq!(
@@ -708,7 +733,10 @@ fn dialogs_opened_from_the_message_list_give_focus_back() {
         let row = trace.last().clone();
         let press = tap(&mut trace, step, key, modifiers);
         let scenario = format!("{step} from the message list");
-        assert!(trace.app.window.dialog.is_some(), "{scenario} opens a dialog");
+        assert!(
+            trace.app.window.dialog.is_some(),
+            "{scenario} opens a dialog"
+        );
         trace.assert_clean(press, &scenario);
         assert_eq!(
             trace.frames[press + 1].layer,
@@ -882,7 +910,10 @@ fn message_menu_items_open_dialogs_with_one_focus_change() {
         walk_to(&mut trace, item);
         let press = tap(&mut trace, "Enter", egui::Key::Enter, egui::Modifiers::NONE);
         let scenario = format!("the message menu's {item}");
-        assert!(trace.app.window.dialog.is_some(), "{scenario} opens a dialog");
+        assert!(
+            trace.app.window.dialog.is_some(),
+            "{scenario} opens a dialog"
+        );
         trace.assert_clean(press, &scenario);
         assert_eq!(
             trace.frames[press + 1].layer,
@@ -943,7 +974,12 @@ fn mouse_clicks_keep_upstream_overlay_focus_with_accesskit_on() {
         trace.settle("loading", 1);
     }
     trace.settle("loaded", 2);
-    let chat = trace.app.window.open_chat.clone().expect("the demo opens a chat");
+    let chat = trace
+        .app
+        .window
+        .open_chat
+        .clone()
+        .expect("the demo opens a chat");
     let newest = trace.app.conversations[&chat]
         .messages
         .last()
@@ -959,11 +995,17 @@ fn mouse_clicks_keep_upstream_overlay_focus_with_accesskit_on() {
         })
         .expect("the photo is drawn");
     pointer_click(&mut trace, "click the photo", picture.center());
-    assert!(trace.app.window.image_preview.is_some(), "the click opens it");
+    assert!(
+        trace.app.window.image_preview.is_some(),
+        "the click opens it"
+    );
     assert_eq!(trace.last().egui, None, "focus let go, as upstream");
     let close = first_control(&trace, crate::ui::image_preview::modal_id());
     pointer_click(&mut trace, "click Close", close);
-    assert!(trace.app.window.image_preview.is_none(), "the click closes it");
+    assert!(
+        trace.app.window.image_preview.is_none(),
+        "the click closes it"
+    );
     assert_eq!(
         trace.last().egui,
         Some(crate::ui::conversation::composer_id()),
@@ -994,7 +1036,10 @@ fn a_dialog_open_at_the_lock_takes_focus_again_after_the_unlock() {
     trace.action += 1;
     trace.app.app_lock.unlocked(true);
     trace.settle("unlocked", 3);
-    assert!(trace.app.window.dialog.is_some(), "the dialog stays, as upstream");
+    assert!(
+        trace.app.window.dialog.is_some(),
+        "the dialog stays, as upstream"
+    );
     assert_eq!(
         trace.last().layer,
         Some(crate::ui::dialogs::modal_id()),
@@ -1090,7 +1135,12 @@ fn the_cropper_takes_focus_and_enter_presses_the_focused_button() {
     }
     tap(&mut trace, "Enter", egui::Key::Enter, egui::Modifiers::NONE);
     assert_eq!(
-        trace.app.window.picture_edit.as_ref().map(|edit| edit.turns),
+        trace
+            .app
+            .window
+            .picture_edit
+            .as_ref()
+            .map(|edit| edit.turns),
         Some(3),
         "turned a quarter to the left, still open"
     );
@@ -1254,7 +1304,11 @@ fn g_lands_on_the_replied_message_in_the_next_frame() {
     let day_start = {
         let _clock = clock_at(AFTERNOON);
         let app = replying_to(50);
-        let chat = app.window.open_chat.as_ref().expect("the demo opens a chat");
+        let chat = app
+            .window
+            .open_chat
+            .as_ref()
+            .expect("the demo opens a chat");
         let sent = app.conversations[chat].messages[50].timestamp;
         let (_, midnight) = crate::util::day_key(sent)
             .and_then(crate::util::day_bounds)
@@ -1270,7 +1324,12 @@ fn g_lands_on_the_replied_message_in_the_next_frame() {
         let mut trace = Trace::new(replying_to(target));
         focus_stop(&mut trace, Stop::Messages);
         let before = trace.last().clone();
-        let chat = trace.app.window.open_chat.clone().expect("the demo opens a chat");
+        let chat = trace
+            .app
+            .window
+            .open_chat
+            .clone()
+            .expect("the demo opens a chat");
         let heights = |trace: &Trace| -> Vec<f32> {
             let rows = &trace.app.conversations[&chat].rows;
             (target.saturating_sub(10)..target)
@@ -1327,7 +1386,8 @@ fn g_lands_on_the_replied_message_in_the_next_frame() {
                 .expect("the replied message is drawn");
             let view = trace
                 .app
-                .window.selection_view
+                .window
+                .selection_view
                 .lock()
                 .unwrap_or_else(|p| p.into_inner())
                 .expect("the message view is drawn");

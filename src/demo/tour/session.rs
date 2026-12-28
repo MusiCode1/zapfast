@@ -159,7 +159,8 @@ pub fn respond(app: &mut App) {
                 ..
             } if offset > 0 => {
                 let gifs = app
-                    .window.gif_results
+                    .window
+                    .gif_results
                     .iter()
                     .rev()
                     .map(|gif| crate::model::Gif {
@@ -227,7 +228,8 @@ pub fn respond(app: &mut App) {
                     hits.truncate(limit);
                     // Listing more keeps the row the arrows reached.
                     let reached = app
-                        .window.chat_search_selected
+                        .window
+                        .chat_search_selected
                         .and_then(|index| app.window.chat_search_hits.get(index))
                         .map(|hit| hit.id.clone());
                     app.window.chat_search_selected =

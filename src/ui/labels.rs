@@ -318,7 +318,8 @@ pub fn manager(app: &mut App, ui: &mut egui::Ui, palette: &Palette) {
         ui.ctx()
             .data_mut(|data| data.insert_temp(label_row_id(&label.id), rect));
         let editing = app
-            .window.label_editing
+            .window
+            .label_editing
             .as_ref()
             .is_some_and(|(id, _)| id == &label.id);
         if editing {

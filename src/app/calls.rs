@@ -1227,7 +1227,8 @@ mod tests {
         assert!(sent(&mut commands).is_empty());
         assert!(app.call.is_none());
         assert!(
-            app.window.toasts
+            app.window
+                .toasts
                 .iter()
                 .any(|toast| toast.message == crate::calls::CALL_LINKS_OFF)
         );

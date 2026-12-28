@@ -173,7 +173,8 @@ pub fn settle(app: &mut App, ctx: &egui::Context) {
     // later, once its size is read, with no key or click in that frame.
     let follows = |overlay: &Overlay, app: &mut App| match overlay {
         Overlay::Editor => app
-            .window.picture_edit_followed
+            .window
+            .picture_edit_followed
             .take()
             .unwrap_or_else(|| followed(ctx)),
         _ => followed(ctx),

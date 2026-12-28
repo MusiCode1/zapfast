@@ -14,13 +14,18 @@ const TILE: f32 = 56.0;
 
 /// Keep each chat and account's file selection independent.
 fn selection_key(app: &App) -> egui::Id {
-    egui::Id::unique(("attachment-review", &app.account().id, &app.window.open_chat))
+    egui::Id::unique((
+        "attachment-review",
+        &app.account().id,
+        &app.window.open_chat,
+    ))
 }
 
 /// Resolve the selected attachment by identity after additions and removals.
 fn selected(app: &App, ctx: &egui::Context) -> usize {
     let id = ctx.data(|data| data.get_temp::<u64>(selection_key(app)));
-    app.window.pending
+    app.window
+        .pending
         .iter()
         .position(|item| Some(item.id) == id)
         .unwrap_or(0)

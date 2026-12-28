@@ -269,7 +269,8 @@ fn search(app: &mut App, ui: &mut egui::Ui, overlay: bool) {
                 if calendar.clicked() {
                     app.window.chat_search_calendar = !app.window.chat_search_calendar;
                     if app.window.chat_search_calendar {
-                        app.window.chat_search_month = app.window.chat_search_day.unwrap_or_else(util::today);
+                        app.window.chat_search_month =
+                            app.window.chat_search_day.unwrap_or_else(util::today);
                     }
                 }
                 ui.add_space(6.0);

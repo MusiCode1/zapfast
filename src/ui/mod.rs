@@ -193,7 +193,10 @@ fn main_view(app: &mut App, ui: &mut egui::Ui, list_only: bool) {
     // step aside while the panel is open. The Calls tab's history needs the
     // full list pane: only the chats collapse into the rail's avatars.
     let full_list = app.sidebar_mode() == SidebarDisplayMode::Expanded
-        || matches!(app.window.page, Page::Calls | Page::Updates | Page::Communities);
+        || matches!(
+            app.window.page,
+            Page::Calls | Page::Updates | Page::Communities
+        );
     let mut list_width = chats::compact_width(ui.ctx());
     if full_list {
         list_width += app.settings.sidebar_width;
@@ -363,7 +366,10 @@ fn central_background(app: &App) -> egui::Color32 {
     // The Calls tab shows the open chat beside its history, or its own pane.
     let chats = app.window.page == Page::Chats;
     let conversation = app.current_chat().is_some()
-        && matches!(app.window.page, Page::Chats | Page::Calls | Page::Communities);
+        && matches!(
+            app.window.page,
+            Page::Chats | Page::Calls | Page::Communities
+        );
     if (conversation || chats) && app.palette.vibrant() {
         // The conversation paints its own translucent background.
         egui::Color32::TRANSPARENT
@@ -746,7 +752,8 @@ fn toasts(app: &mut App, ctx: &egui::Context) {
     let lifetime = crate::app::INFO_TOAST_LIFETIME.as_secs_f32();
     // Errors carry buttons, so the area must take clicks while one is shown.
     let has_error = app
-        .window.toasts
+        .window
+        .toasts
         .iter()
         .any(|toast| toast.kind == ToastKind::Error);
     let mut actions = Vec::new();
@@ -917,7 +924,10 @@ pub fn macos_title_strip(app: &App, ctx: &egui::Context) -> bool {
         return false;
     }
     let full_list = app.sidebar_mode() == SidebarDisplayMode::Expanded
-        || matches!(app.window.page, Page::Calls | Page::Updates | Page::Communities);
+        || matches!(
+            app.window.page,
+            Page::Calls | Page::Updates | Page::Communities
+        );
     // The info panel can push the rail aside, as `main_view` decides.
     let crowded = app.info_visible()
         && ctx.content_rect().width() - chats::compact_width(ctx)

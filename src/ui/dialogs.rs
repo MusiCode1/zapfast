@@ -653,7 +653,8 @@ fn send_contact(app: &mut App, ui: &mut egui::Ui, chat: &str) {
         &search_hint,
         width,
     );
-    if std::mem::take(&mut app.window.focus_send_contact) || ui.memory(|memory| memory.focused().is_none())
+    if std::mem::take(&mut app.window.focus_send_contact)
+        || ui.memory(|memory| memory.focused().is_none())
     {
         search.request_focus();
     }
@@ -1024,7 +1025,8 @@ fn forward(app: &mut App, ui: &mut egui::Ui, messages: &[String]) {
     let max_height = (footer_rect.top() - ui.cursor().top() - 8.0).max(1.0);
     // With room for one recipient a click swaps it; otherwise a full list
     // takes no more.
-    let full = app.window.forward_limit > 1 && app.window.forward_recipients.len() >= app.window.forward_limit;
+    let full = app.window.forward_limit > 1
+        && app.window.forward_recipients.len() >= app.window.forward_limit;
 
     let list = egui::ScrollArea::vertical()
         .id_salt("forward-chats")
@@ -1212,7 +1214,8 @@ fn forward_footer(app: &mut App, ui: &mut egui::Ui) {
         }
     });
     // This UI lays out bottom-up: the note sits above the action row.
-    let full = app.window.forward_limit > 1 && app.window.forward_recipients.len() >= app.window.forward_limit;
+    let full = app.window.forward_limit > 1
+        && app.window.forward_recipients.len() >= app.window.forward_limit;
     let limit = if app.window.forward_limit == 1 {
         Some(
             crate::i18n::gettext(
@@ -1674,7 +1677,12 @@ fn sticker_pack(app: &mut App, ui: &mut egui::Ui) {
         .max_height(320.0)
         .auto_shrink([false, true])
         .show(ui, |ui| {
-            super::picker::sticker_preview_grid(ui, &palette, &pack.stickers, app.window.window_focused);
+            super::picker::sticker_preview_grid(
+                ui,
+                &palette,
+                &pack.stickers,
+                app.window.window_focused,
+            );
         });
     ui.add_space(10.0);
     ui.horizontal(|ui| {
@@ -2562,7 +2570,10 @@ fn new_contact(app: &mut App, ui: &mut egui::Ui) {
     super::mirror::in_place(ui, |ui| {
         ui.add_enabled(
             named,
-            egui::Checkbox::new(&mut app.window.new_contact_to_phone, crate::bidi::atom(&*to_phone)),
+            egui::Checkbox::new(
+                &mut app.window.new_contact_to_phone,
+                crate::bidi::atom(&*to_phone),
+            ),
         )
     })
     .bidi_name(&to_phone);

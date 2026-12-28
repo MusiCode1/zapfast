@@ -488,7 +488,8 @@ fn emoji_tab(app: &mut App, ui: &mut egui::Ui, palette: &Palette) {
         },
     );
     let has_recent = app
-        .window.picker_recent
+        .window
+        .picker_recent
         .as_ref()
         .unwrap_or(&app.settings.recent_emoji)
         .iter()
@@ -732,8 +733,8 @@ fn emoji_grid(
     recent_label: &'static str,
 ) -> Option<String> {
     let newly_opened = app.window.picker_focus;
-    let search_active =
-        app.window.picker_focus || ui.memory(|memory| memory.has_focus(egui::Id::unique(search_id)));
+    let search_active = app.window.picker_focus
+        || ui.memory(|memory| memory.has_focus(egui::Id::unique(search_id)));
     let movement = search_active
         .then(|| {
             [
@@ -779,7 +780,8 @@ fn emoji_grid(
     let recent = if app.window.reaction_target.is_some() {
         &frequent
     } else {
-        app.window.picker_recent
+        app.window
+            .picker_recent
             .as_ref()
             .unwrap_or(&app.settings.recent_emoji)
     };
@@ -792,7 +794,8 @@ fn emoji_grid(
         })
         .sum();
     if let Some(key) = movement {
-        app.window.emoji_selected = move_emoji_selection(app.window.emoji_selected, emoji_count, columns, key);
+        app.window.emoji_selected =
+            move_emoji_selection(app.window.emoji_selected, emoji_count, columns, key);
     } else if emoji_count == 0 {
         app.window.emoji_selected = 0;
     } else {
@@ -1123,7 +1126,11 @@ mod emoji_tests {
 
 fn gif_tab(app: &mut App, ui: &mut egui::Ui, palette: &Palette) {
     // Ask for a key when none is set or GIPHY rejects it.
-    let bad_key = app.window.gif_error.as_ref().is_some_and(|error| error.bad_key);
+    let bad_key = app
+        .window
+        .gif_error
+        .as_ref()
+        .is_some_and(|error| error.bad_key);
     if app.settings.effective_giphy_key().is_none() || bad_key {
         ui.add_space(8.0);
         if let Some(error) = app.window.gif_error.as_ref().filter(|error| error.bad_key) {
@@ -1183,7 +1190,8 @@ fn gif_tab(app: &mut App, ui: &mut egui::Ui, palette: &Palette) {
                     && app.settings.effective_giphy_key() != app.window.gif_key;
                 let entered = response.lost_focus() && !app.settings.giphy_key.trim().is_empty();
                 if (replaced || entered) && app.window.gif_results.is_empty() {
-                    app.actions.push(Action::SearchGifs(app.window.gif_query.clone()));
+                    app.actions
+                        .push(Action::SearchGifs(app.window.gif_query.clone()));
                 }
                 response
             });

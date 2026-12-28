@@ -599,8 +599,9 @@ impl Tour {
                 .read_response(crate::ui::focus::named_button(ctx, tooltip)?)
                 .map(|r| r.rect.center()),
             Target::Reactions(message) => {
-                let id = crate::ui::conversation::bubble_id(app.window.open_chat.as_deref()?, message)
-                    .with("reactions");
+                let id =
+                    crate::ui::conversation::bubble_id(app.window.open_chat.as_deref()?, message)
+                        .with("reactions");
                 ctx.read_response(id).map(|r| r.rect.center())
             }
         }
@@ -608,10 +609,14 @@ impl Tour {
 
     /// The part of a bubble in the open chat that the transcript shows.
     fn bubble(app: &App, ctx: &egui::Context, message: &str) -> Option<Rect> {
-        let id =
-            crate::ui::conversation::bubble_id(app.window.open_chat.as_deref()?, message).with("rect");
+        let id = crate::ui::conversation::bubble_id(app.window.open_chat.as_deref()?, message)
+            .with("rect");
         let rect = ctx.data(|d| d.get_temp::<Rect>(id))?;
-        let view = (*app.window.selection_view.lock().unwrap_or_else(|p| p.into_inner()))?;
+        let view = (*app
+            .window
+            .selection_view
+            .lock()
+            .unwrap_or_else(|p| p.into_inner()))?;
         let rect = rect.intersect(view);
         rect.is_positive().then_some(rect)
     }
@@ -704,7 +709,11 @@ impl Tour {
         for &(from, until, speed) in self.script.scrolls() {
             let scroll = (at.min(until) - self.previous.max(from)).max(0.0) * speed;
             if scroll > 0.0
-                && let Some(view) = *app.window.selection_view.lock().unwrap_or_else(|p| p.into_inner())
+                && let Some(view) = *app
+                    .window
+                    .selection_view
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner())
             {
                 self.pointer = view.center();
                 input.events.push(Event::MouseWheel {
@@ -985,7 +994,8 @@ mod tests {
         // The jump is consumed by the frame that scrolls to it, so the flash
         // it leaves behind is what says the message was the one asked for.
         assert_eq!(
-            app.window.jump_highlight
+            app.window
+                .jump_highlight
                 .as_ref()
                 .map(|jump| (jump.chat.as_str(), jump.message.as_str())),
             Some((hit.chat.as_str(), hit.id.as_str())),
@@ -1030,13 +1040,18 @@ mod tests {
         frame(&mut app, &mut tour, &ctx, vec![key(egui::Key::ArrowDown)]);
         frame(&mut app, &mut tour, &ctx, vec![key(egui::Key::ArrowDown)]);
         frame(&mut app, &mut tour, &ctx, vec![key(egui::Key::ArrowDown)]);
-        assert_eq!(app.window.chat_search_selected, Some(2), "stops at the last");
+        assert_eq!(
+            app.window.chat_search_selected,
+            Some(2),
+            "stops at the last"
+        );
         frame(&mut app, &mut tour, &ctx, vec![key(egui::Key::ArrowUp)]);
         frame(&mut app, &mut tour, &ctx, vec![key(egui::Key::Enter)]);
         frame(&mut app, &mut tour, &ctx, Vec::new());
         let second = app.window.chat_search_hits[1].id.clone();
         assert_eq!(
-            app.window.jump_highlight
+            app.window
+                .jump_highlight
                 .as_ref()
                 .map(|jump| jump.message.as_str()),
             Some(second.as_str()),
@@ -1112,13 +1127,17 @@ mod tests {
         narrow(&mut app, &mut tour, Vec::new());
         let newest = app.window.chat_search_hits[0].id.clone();
         assert_eq!(
-            app.window.jump_highlight
+            app.window
+                .jump_highlight
                 .as_ref()
                 .map(|jump| jump.message.as_str()),
             Some(newest.as_str())
         );
         assert!(!app.window.chat_search_open, "folded so the message shows");
-        assert_eq!(app.window.chat_search, "e", "with the search kept for later");
+        assert_eq!(
+            app.window.chat_search, "e",
+            "with the search kept for later"
+        );
         app.actions.push(crate::model::Action::OpenChatSearch);
         narrow(&mut app, &mut tour, Vec::new());
         assert!(app.window.chat_search_open);
@@ -1330,7 +1349,8 @@ mod tests {
         );
         click_sized(&mut app, &mut tour, &ctx, size, &detail);
         assert_eq!(
-            app.window.jump_highlight
+            app.window
+                .jump_highlight
                 .as_ref()
                 .map(|jump| jump.message.as_str()),
             Some("ada-doc"),
@@ -1343,7 +1363,8 @@ mod tests {
         // The newest link the listing found, whichever the tour's sample
         // put there.
         let link = app
-            .window.info_media
+            .window
+            .info_media
             .as_ref()
             .and_then(|media| media.links.first())
             .cloned()
@@ -1515,7 +1536,8 @@ mod tests {
         );
         click_sized(&mut app, &mut tour, &ctx, size, &detail);
         assert_eq!(
-            app.window.jump_highlight
+            app.window
+                .jump_highlight
                 .as_ref()
                 .map(|jump| jump.message.as_str()),
             Some("ada-doc")
@@ -1551,7 +1573,10 @@ mod tests {
         for _ in 0..2 {
             frame(&mut app, &mut tour, &ctx, Vec::new());
         }
-        assert_eq!(app.window.info.as_ref().map(|info| info.chat.as_str()), Some(mira));
+        assert_eq!(
+            app.window.info.as_ref().map(|info| info.chat.as_str()),
+            Some(mira)
+        );
         let title = crate::i18n::gettext(app.locale, "Media, links and docs").to_string();
         assert!(
             !tour.labels.contains_key(&title),
@@ -1968,7 +1993,8 @@ mod tests {
                     app.window.chat_search_day.is_some() && !app.window.chat_search_hits.is_empty(),
                     app.window.jump_highlight.is_some(),
                     app.window.image_preview.is_some(),
-                    app.window.image_preview
+                    app.window
+                        .image_preview
                         .as_ref()
                         .is_some_and(|preview| !preview.is_fit()),
                     app.video.status(whats_new::VIDEO).is_some(),
@@ -1991,7 +2017,8 @@ mod tests {
                     app.player.speed() == 1.75,
                     app.sidebar_mode() == crate::model::SidebarDisplayMode::CollapsedIconsOnly,
                     hovered && app.window.selection.is_none(),
-                    app.window.selection
+                    app.window
+                        .selection
                         .as_ref()
                         .is_some_and(|(_, selected)| selected.len() >= 2),
                     matches!(app.window.dialog, Some(Dialog::Forward { .. })),

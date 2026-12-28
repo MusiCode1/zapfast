@@ -145,8 +145,11 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
     // Home/End (and Ctrl+End) move the text cursor in a field with text in
     // it, as in any editor; they scroll the chat only from an empty composer
     // or with no field focused.
-    let jump_allowed =
-        jump_keys_reach_chat(editing_text, composer_focused, app.window.composer.is_empty());
+    let jump_allowed = jump_keys_reach_chat(
+        editing_text,
+        composer_focused,
+        app.window.composer.is_empty(),
+    );
     // A selection, a block or a read-only chat replaces the message field,
     // which can keep its focus for a frame after.
     let composer_typing = composer_focused
@@ -162,8 +165,9 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
         && (app.call.is_none() || app.call_surface_hidden);
     // The emoji keys open the picker only where the smiley would: beside the
     // field, which hides the smiley while editing.
-    let emoji_keys_allowed =
-        composer_typing && app.window.editing.is_none() && app.window.picker != Some(PickerTab::Emoji);
+    let emoji_keys_allowed = composer_typing
+        && app.window.editing.is_none()
+        && app.window.picker != Some(PickerTab::Emoji);
     // Bold and italic need selected text: without it Ctrl+B is the chat list's.
     let selected = composer_typing
         .then(|| egui::TextEdit::load_state(ctx, egui::Id::unique("composer-text")))
@@ -470,7 +474,11 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
                 app.window.info.as_ref().map(|info| info.view),
                 Some(InfoView::Media(_) | InfoView::Members)
             );
-            let from_members = app.window.info.as_ref().is_some_and(|info| info.back_to.is_some());
+            let from_members = app
+                .window
+                .info
+                .as_ref()
+                .is_some_and(|info| info.back_to.is_some());
             actions.push(if media {
                 Action::ShowInfo(InfoView::Overview)
             } else if from_members {
@@ -585,7 +593,8 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
         };
         if !visible.is_empty() {
             let current = app
-                .window.open_chat
+                .window
+                .open_chat
                 .as_ref()
                 .and_then(|open| visible.iter().position(|chat| chat.id == *open));
             let next = number.unwrap_or_else(|| match current {
@@ -613,7 +622,8 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
         && app.chat_view()
         && app.window.open_chat.is_some()
         && app
-            .window.open_chat
+            .window
+            .open_chat
             .as_deref()
             .and_then(|id| app.chat(id))
             .is_some_and(Chat::can_send)
@@ -681,7 +691,8 @@ pub fn focused_message(app: &App, ctx: &egui::Context) -> Option<(ChatId, String
     }
     let messages = &app.conversations.get(chat)?.messages;
     let index = app
-        .window.message_cursor
+        .window
+        .message_cursor
         .get(chat)
         .and_then(|id| messages.iter().position(|message| &message.id == id))
         .or(messages.len().checked_sub(1))?;
@@ -774,7 +785,9 @@ fn message_keys(app: &mut App, ctx: &egui::Context, chat: &str, id: &str) -> Vec
     });
     if let Some(blocker) = revoke_refused {
         let text = view::revoke_refusal_said(app.locale, blocker);
-        app.window.announcer.say(crate::announcer::Category::Status, text);
+        app.window
+            .announcer
+            .say(crate::announcer::Category::Status, text);
     }
     actions
 }
@@ -1001,7 +1014,8 @@ fn preview_keys(app: &mut App, ctx: &egui::Context) {
         }
         // A clip has no zoom, as its header has no zoom controls.
         let clip = app
-            .window.image_preview
+            .window
+            .image_preview
             .as_ref()
             .is_some_and(|preview| preview.shows_video(&app.window.viewer_media));
         if clip {
@@ -1035,7 +1049,10 @@ fn preview_keys(app: &mut App, ctx: &egui::Context) {
 /// closing the chat does, focus goes with it once the widget is no longer
 /// drawn, as before; with nothing to close, focus stays where it was.
 fn keep_focus_on_escape(app: &App, ctx: &egui::Context) {
-    if app.window.dialog.is_some() || app.show_update || ctx.memory(|memory| memory.focused().is_some()) {
+    if app.window.dialog.is_some()
+        || app.show_update
+        || ctx.memory(|memory| memory.focused().is_some())
+    {
         return;
     }
     // Only for the keyboard: a pointer user who clicked into a field sees
@@ -1172,7 +1189,8 @@ fn editor_keys(app: &mut App, ctx: &egui::Context) {
         }
     });
     if let Some(edit) = app
-        .window.picture_edit
+        .window
+        .picture_edit
         .as_mut()
         .filter(|edit| edit.drawing.is_none())
     {
@@ -2390,7 +2408,10 @@ mod tests {
                 |ui| handle(app, ui.ctx()),
             );
             output.textures_delta.clear();
-            app.window.picture_edit.as_ref().map_or(0, |edit| edit.marks.len())
+            app.window
+                .picture_edit
+                .as_ref()
+                .map_or(0, |edit| edit.marks.len())
         };
         assert_eq!(press(&mut app, Key::Z, Modifiers::COMMAND), 1);
         assert_eq!(press(&mut app, Key::Z, Modifiers::COMMAND), 0);

@@ -339,7 +339,12 @@ fn overview(app: &mut App, ui: &mut egui::Ui, id: &str, overlay: bool) {
         crate::i18n::gettext(app.locale, "Contact info")
     };
     // As a page of its own, the panel goes back to the chat it covers.
-    let (icon, close, action) = if app.window.info.as_ref().is_some_and(|info| info.back_to.is_some()) {
+    let (icon, close, action) = if app
+        .window
+        .info
+        .as_ref()
+        .is_some_and(|info| info.back_to.is_some())
+    {
         (
             Icon::ChevronLeft,
             crate::i18n::gettext(app.locale, "Back"),
@@ -749,7 +754,11 @@ fn identity(app: &mut App, ui: &mut egui::Ui, shown: &Shown, overlay: bool) {
     }
     ui.add_space(4.0);
     actions(app, ui, shown, mine, editable);
-    let describing = app.window.group_description_edit.take().filter(|_| group_editable);
+    let describing = app
+        .window
+        .group_description_edit
+        .take()
+        .filter(|_| group_editable);
     if let Some(mut draft) = describing {
         ui.add_space(8.0);
         match group_description_field(app, ui, &mut draft) {
@@ -2257,7 +2266,8 @@ fn invite_link(app: &mut App, ui: &mut egui::Ui, id: &str, can_reset: bool) {
     let palette = app.palette;
     let locale = app.locale;
     let state = app
-        .window.info_invite
+        .window
+        .info_invite
         .as_ref()
         .filter(|(chat, _)| chat == id)
         .map(|(_, state)| state.clone());

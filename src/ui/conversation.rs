@@ -1267,7 +1267,8 @@ fn emoji_suggestions(app: &mut App, ui: &mut egui::Ui, field: egui::Id) {
         .and_then(|state| state.cursor.char_range())
         .map(|range| range.primary.index.0)
         .unwrap_or_else(|| app.window.composer.chars().count());
-    let Some((end, query)) = active_emoji(&app.window.composer, app.window.emoji_start, cursor) else {
+    let Some((end, query)) = active_emoji(&app.window.composer, app.window.emoji_start, cursor)
+    else {
         app.window.emoji_start = None;
         return;
     };
@@ -1290,7 +1291,8 @@ fn emoji_suggestions(app: &mut App, ui: &mut egui::Ui, field: egui::Id) {
         app.window.emoji_selected = (app.window.emoji_selected + 1) % candidates.len();
     }
     if up {
-        app.window.emoji_selected = (app.window.emoji_selected + candidates.len() - 1) % candidates.len();
+        app.window.emoji_selected =
+            (app.window.emoji_selected + candidates.len() - 1) % candidates.len();
     }
     app.window.emoji_selected = app.window.emoji_selected.min(candidates.len() - 1);
     let submit = take_plain_key(ui, Key::Enter) || take_plain_key(ui, Key::Tab);
@@ -1412,7 +1414,8 @@ fn mention_picker(app: &mut App, ui: &mut egui::Ui, chat: &Chat, field: egui::Id
         .and_then(|state| state.cursor.char_range())
         .map(|range| range.primary.index.0)
         .unwrap_or_else(|| app.window.composer.chars().count());
-    let Some((end, query)) = active_mention(&app.window.composer, app.window.mention_start, cursor) else {
+    let Some((end, query)) = active_mention(&app.window.composer, app.window.mention_start, cursor)
+    else {
         app.window.mention_start = None;
         return;
     };
@@ -1427,7 +1430,8 @@ fn mention_picker(app: &mut App, ui: &mut egui::Ui, chat: &Chat, field: egui::Id
         app.window.mention_selected = (app.window.mention_selected + 1) % candidates.len();
     }
     if up {
-        app.window.mention_selected = (app.window.mention_selected + candidates.len() - 1) % candidates.len();
+        app.window.mention_selected =
+            (app.window.mention_selected + candidates.len() - 1) % candidates.len();
     }
     app.window.mention_selected = app.window.mention_selected.min(candidates.len() - 1);
     let submit = take_plain_key(ui, Key::Enter) || take_plain_key(ui, Key::Tab);
@@ -3370,7 +3374,10 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32) {
     let pending_scroll = app.window.scroll_page.take();
     // A scroll gesture that began over the messages stays with them when
     // the pointer drifts off (#274), taken here for the same reason.
-    let carried = app.window.scroll_route.take(crate::app::ScrollPane::Messages);
+    let carried = app
+        .window
+        .scroll_route
+        .take(crate::app::ScrollPane::Messages);
     // An explicit jump (Ctrl+End, or the return-to-bottom button) must reach
     // the bottom even while a message bubble retains keyboard focus.
     let scroll_forced = std::mem::take(&mut app.window.scroll_to_bottom_forced);
@@ -3407,7 +3414,8 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32) {
     // gives no widget focus: the request waits for the pass that shows it.
     let focus_list = if ui.is_visible() {
         let deferred = app
-            .window.list_focus_deferred
+            .window
+            .list_focus_deferred
             .take()
             .is_some_and(|deferred| deferred == chat.id);
         std::mem::take(&mut app.window.focus_messages) || composer_fallback || deferred
@@ -3431,7 +3439,8 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32) {
     // names none, or a message that is gone. An album's item stands for its
     // row, which its first item draws.
     let cursor = app
-        .window.message_cursor
+        .window
+        .message_cursor
         .get(&chat.id)
         .and_then(|id| {
             conversation
@@ -3507,7 +3516,8 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32) {
         poll_voting: &app.poll_voting,
         interactive_pending: &app.interactive_sending,
         selecting: app
-            .window.selection
+            .window
+            .selection
             .as_ref()
             .is_some_and(|(selected_chat, _)| *selected_chat == chat.id),
         anchor: if conversation.loading_older || conversation.fetching_phone {
@@ -3516,7 +3526,8 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32) {
             app.window.scroll_anchor.as_deref()
         },
         open_menu: app
-            .window.open_message_menu
+            .window
+            .open_message_menu
             .as_ref()
             .filter(|(menu_chat, _)| *menu_chat == chat.id)
             .map(|(_, message)| message.as_str()),
@@ -3527,7 +3538,8 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32) {
             .get(&chat.id)
             .map_or(&[][..], |rows| rows.as_slice()),
         reaction: app
-            .window.reaction_target
+            .window
+            .reaction_target
             .as_ref()
             .filter(|(id, _)| id == &chat.id)
             .map(|(_, message)| message.as_str()),
@@ -3543,7 +3555,8 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32) {
         animate: app.window.window_focused,
         hover_plays: true,
         motion_playing: app
-            .window.motion_playing
+            .window
+            .motion_playing
             .as_ref()
             .filter(|(playing, _)| *playing == chat.id)
             .map(|(_, message)| message.as_str()),
@@ -3552,15 +3565,20 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32) {
         video: &app.video,
         // Whole-message exports are already formatted. Do not let the
         // text-selection annotator reinterpret them as drawn body text.
-        copy_rows: (!app.window.selection.as_ref().is_some_and(|(id, _)| *id == chat.id))
-            .then_some(app.window.copy_rows.as_ref()),
+        copy_rows: (!app
+            .window
+            .selection
+            .as_ref()
+            .is_some_and(|(id, _)| *id == chat.id))
+        .then_some(app.window.copy_rows.as_ref()),
         download_progress: app.download_progress.get(&chat.id),
     };
     let mut actions = Vec::new();
     let mut anchored = false;
     // The first unread message is the count-th incoming one from the end.
     let divider = app
-        .window.unread_divider
+        .window
+        .unread_divider
         .as_ref()
         .filter(|divider| divider.chat == chat.id)
         .and_then(|divider| {
@@ -3569,18 +3587,22 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32) {
         });
     let mut divider_placed = false;
     let selection: Option<Vec<String>> = app
-        .window.selection
+        .window
+        .selection
         .as_ref()
         .filter(|(selected_chat, _)| *selected_chat == chat.id)
         .map(|(_, ids)| ids.clone());
     // A sweep over messages (#246) follows the pointer while the button is
     // held, whichever row took the press, and ends on release.
     let sweep = app
-        .window.sweep
+        .window
+        .sweep
         .as_ref()
         .filter(|sweep| sweep.chat == chat.id)
         .map(|sweep| (sweep.anchor.clone(), sweep.to.clone()));
-    if app.window.sweep.is_some() && (sweep.is_none() || !ui.input(|input| input.pointer.primary_down())) {
+    if app.window.sweep.is_some()
+        && (sweep.is_none() || !ui.input(|input| input.pointer.primary_down()))
+    {
         actions.push(Action::EndSweep);
     }
     let sweep = sweep.filter(|_| ui.input(|input| input.pointer.primary_down()));
@@ -3596,7 +3618,8 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32) {
     let stuck_to_end = app.window.scroll_to_bottom;
     // The message a quote or search result jumped to flashes once in view.
     let jump = app
-        .window.jump_highlight
+        .window
+        .jump_highlight
         .clone()
         .filter(|jump| jump.chat == chat.id);
     let jump_since = std::cell::Cell::new(jump.as_ref().and_then(|jump| jump.since));
@@ -3745,7 +3768,8 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32) {
     let hold_bottom = list_focused
         && keyboard
         && app.window.message_cursor.get(&chat.id).is_none_or(|id| {
-            app.window.cursor_followed
+            app.window
+                .cursor_followed
                 .as_ref()
                 .is_some_and(|(followed_chat, followed)| {
                     *followed_chat == chat.id && followed == id
@@ -4772,7 +4796,8 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32) {
                 ui.ctx().request_repaint();
             }
         });
-    app.window.scroll_route
+    app.window
+        .scroll_route
         .place(crate::app::ScrollPane::Messages, output.inner_rect);
     ui.ctx().data_mut(|data| match text_selection {
         Some(span) => {
@@ -4955,7 +4980,8 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32) {
     }
     if divider_placed {
         if let Some(divider) = app
-            .window.unread_divider
+            .window
+            .unread_divider
             .as_mut()
             .filter(|divider| divider.chat == chat.id)
         {
@@ -4979,7 +5005,8 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32) {
         // The message the reader jumped to wins over the unread divider,
         // which would otherwise scroll away from it on the next frame.
         if let Some(divider) = app
-            .window.unread_divider
+            .window
+            .unread_divider
             .as_mut()
             .filter(|divider| divider.chat == chat.id)
         {
