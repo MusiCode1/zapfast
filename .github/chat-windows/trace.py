@@ -1,6 +1,7 @@
 """Lets a demo run tell what it draws, and have a tray item.
 
 Changes the checkout of a CI run only: nothing here is ever committed.
+Run last on top of upstream's 6bce24b.
 """
 
 import pathlib
