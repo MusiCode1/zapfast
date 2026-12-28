@@ -5,12 +5,14 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use egui::{Key, Modifiers};
+use fastframe_shell::{Closed, Headless, Resident};
 use tokio::sync::mpsc::UnboundedReceiver;
 
 use super::*;
 use crate::account::Account;
 use crate::app::Conversation;
 use crate::backend::{Backend, Command, LinkStatus};
+use crate::calls::{CallDirection, CallPhase, CallUpdate};
 use crate::model::{Chat, Content, Delivery, Gif, GifPage, Message};
 use crate::paths::AppDirs;
 use crate::settings::{AccountSettings, Settings};
@@ -27,9 +29,28 @@ struct Shown {
     texts: Vec<String>,
 }
 
+/// What there is of the window eframe runs on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Main {
+    Seen,
+    /// Hidden where it is.
+    Unseen,
+    /// Closed, with ZapFast running on.
+    Gone,
+    /// Closed, and ZapFast ended.
+    Ended,
+}
+
 /// The app with its windows on a desktop, where one of them has the focus.
+/// It goes through eframe's and the shell's part of closing a window.
 struct Desk {
     app: App,
+    main: Main,
+    /// Whether eframe's window was told to close, which it does in the next
+    /// frame.
+    told_to_close: bool,
+    /// How many windows eframe made.
+    made: usize,
     ctx: egui::Context,
     commands: UnboundedReceiver<Command>,
     events: std::sync::mpsc::Sender<Event>,
@@ -37,7 +58,7 @@ struct Desk {
     /// What happens in each chat's window during the next frame.
     input: Rc<RefCell<HashMap<ViewportId, Vec<egui::Event>>>>,
     /// The windows the desktop asks to close.
-    closed: Rc<RefCell<Vec<ViewportId>>>,
+    closed: Vec<ViewportId>,
     shown: Rc<RefCell<HashMap<ViewportId, Shown>>>,
     directory: tempfile::TempDir,
 }
@@ -99,12 +120,12 @@ fn texts(shape: &egui::Shape, out: &mut Vec<String>) {
     }
 }
 
-fn raw_input(viewport: ViewportId, focused: bool, events: Vec<egui::Event>) -> egui::RawInput {
-    let size = if viewport == ViewportId::ROOT {
-        egui::vec2(1180.0, 780.0)
-    } else {
-        SIZE
-    };
+fn raw_input(
+    viewport: ViewportId,
+    size: egui::Vec2,
+    focused: bool,
+    events: Vec<egui::Event>,
+) -> egui::RawInput {
     let mut input = egui::RawInput {
         viewport_id: viewport,
         screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
@@ -149,29 +170,63 @@ impl Desk {
             &mut app.accounts[0],
             &[(ANN, "Ann"), (BOB, "Bob"), (CY, "Cy"), (GROUP, "Club")],
         );
-        let ctx = egui::Context::default();
-        app.attach(&ctx);
-        let front = Rc::new(Cell::new(ViewportId::ROOT));
-        let input = Rc::<RefCell<HashMap<ViewportId, Vec<egui::Event>>>>::default();
-        let closed = Rc::<RefCell<Vec<ViewportId>>>::default();
-        let shown = Rc::<RefCell<HashMap<ViewportId, Shown>>>::default();
+        let mut desk = Self {
+            app,
+            main: Main::Gone,
+            told_to_close: false,
+            made: 0,
+            ctx: egui::Context::default(),
+            commands,
+            events,
+            front: Rc::new(Cell::new(ViewportId::ROOT)),
+            input: Rc::default(),
+            closed: Vec::new(),
+            shown: Rc::default(),
+            directory,
+        };
+        desk.make_window();
+        desk.open(BOB);
+        desk
+    }
+
+    /// On a Wayland desktop.
+    fn wayland() -> Self {
+        let mut desk = Self::new();
+        desk.app.wayland = true;
+        desk
+    }
+
+    /// Makes eframe's window, which gets the focus.
+    fn make_window(&mut self) {
+        let chat = self.app.chat_in_next_window();
+        self.shown.borrow_mut().clear();
+        self.shown.borrow_mut().insert(
+            ViewportId::ROOT,
+            Shown {
+                title: chat
+                    .and_then(|chat| chat.title)
+                    .unwrap_or_else(|| "ZapFast".to_owned()),
+                texts: Vec::new(),
+            },
+        );
+        self.app.take_window_activation();
+        self.ctx = egui::Context::default();
+        self.app.attach(&self.ctx);
+        self.made += 1;
+        self.main = Main::Seen;
+        self.told_to_close = false;
+        self.front.set(ViewportId::ROOT);
         crate::shared::headless_windows(
-            &ctx,
+            &self.ctx,
             {
-                let (front, input, closed) = (front.clone(), input.clone(), closed.clone());
+                let (front, input) = (self.front.clone(), self.input.clone());
                 move |viewport| {
                     let events = input.borrow_mut().remove(&viewport).unwrap_or_default();
-                    let mut raw = raw_input(viewport, front.get() == viewport, events);
-                    if closed.borrow().contains(&viewport)
-                        && let Some(info) = raw.viewports.get_mut(&viewport)
-                    {
-                        info.events.push(egui::ViewportEvent::Close);
-                    }
-                    raw
+                    raw_input(viewport, SIZE, front.get() == viewport, events)
                 }
             },
             {
-                let shown = shown.clone();
+                let shown = self.shown.clone();
                 move |viewport, builder, output| {
                     let mut drawn = Shown {
                         title: builder.title.clone().unwrap_or_default(),
@@ -184,19 +239,6 @@ impl Desk {
                 }
             },
         );
-        let mut desk = Self {
-            app,
-            ctx,
-            commands,
-            events,
-            front,
-            input,
-            closed,
-            shown,
-            directory,
-        };
-        desk.open(BOB);
-        desk
     }
 
     /// Another linked account, and what it tells its worker.
@@ -215,27 +257,89 @@ impl Desk {
         commands
     }
 
-    /// One frame of every window, with `events` in the main one.
+    /// One frame of every window, with `events` in eframe's.
     fn frame_with(&mut self, events: Vec<egui::Event>) {
+        match self.main {
+            Main::Seen | Main::Unseen => {}
+            Main::Gone => {
+                match Resident::headless_frame(&mut self.app, &self.ctx) {
+                    Headless::Show => self.make_window(),
+                    Headless::Quit => self.main = Main::Ended,
+                    _ => {}
+                }
+                return;
+            }
+            Main::Ended => return,
+        }
         let front = self.front.get();
-        let mut input = raw_input(ViewportId::ROOT, front == ViewportId::ROOT, events);
+        let size = if self.app.main_in_root() {
+            egui::vec2(1180.0, 780.0)
+        } else {
+            SIZE
+        };
+        let mut input = raw_input(ViewportId::ROOT, size, front == ViewportId::ROOT, events);
         for chat in &self.app.windows.chats {
-            input.viewports.insert(
-                chat.viewport(),
-                egui::ViewportInfo {
-                    focused: Some(front == chat.viewport()),
-                    ..Default::default()
-                },
-            );
+            input
+                .viewports
+                .entry(chat.viewport())
+                .or_default()
+                .focused = Some(front == chat.viewport());
+        }
+        if std::mem::take(&mut self.told_to_close) {
+            self.closed.push(ViewportId::ROOT);
+        }
+        let mut closes = self.closed.contains(&ViewportId::ROOT);
+        for closed in self.closed.drain(..) {
+            let info = input.viewports.entry(closed).or_default();
+            info.events.push(egui::ViewportEvent::Close);
         }
         let app = &mut self.app;
         let mut output = self.ctx.run_ui(input, |ui| {
             app.background_frame(ui.ctx());
+            app.window_logic(ui.ctx());
             app.frame_ui(ui);
         });
         output.textures_delta.clear();
-        self.closed.borrow_mut().clear();
         assert!(!self.app.in_chat_window(), "the main window is in place");
+        let mut drawn = Shown::default();
+        for clipped in &output.shapes {
+            texts(&clipped.shape, &mut drawn.texts);
+        }
+        for command in &output.viewport_output[&ViewportId::ROOT].commands {
+            match command {
+                ViewportCommand::Close => self.told_to_close = true,
+                ViewportCommand::CancelClose => closes = false,
+                ViewportCommand::Visible(true) => self.main = Main::Seen,
+                ViewportCommand::Visible(false) => self.main = Main::Unseen,
+                ViewportCommand::Title(title) => drawn.title.clone_from(title),
+                _ => {}
+            }
+        }
+        let mut shown = self.shown.borrow_mut();
+        let main = shown.entry(ViewportId::ROOT).or_default();
+        if drawn.title.is_empty() {
+            drawn.title = std::mem::take(&mut main.title);
+        }
+        *main = drawn;
+        drop(shown);
+        if closes {
+            self.window_closes();
+        }
+    }
+
+    /// What the shell does once eframe's window is closed.
+    fn window_closes(&mut self) {
+        match Resident::closed(&self.app) {
+            Closed::Reopen => self.make_window(),
+            Closed::Hide => {
+                Resident::window_gone(&mut self.app);
+                self.main = Main::Gone;
+            }
+            Closed::Quit => {
+                self.app.shutdown();
+                self.main = Main::Ended;
+            }
+        }
     }
 
     fn settle(&mut self) {
@@ -301,10 +405,24 @@ impl Desk {
     }
 
     fn close(&mut self, id: u64) {
-        let viewport = self.viewport(id);
-        self.closed.borrow_mut().push(viewport);
+        self.closed.push(self.viewport(id));
         self.frame_with(Vec::new());
         self.settle();
+    }
+
+    /// Closes eframe's window, whichever is shown there.
+    fn close_main(&mut self) {
+        self.closed.push(ViewportId::ROOT);
+        self.frame_with(Vec::new());
+        self.settle();
+    }
+
+    /// Whether the main window is drawn, with `chat` open.
+    fn main_shows(&self, chat: &str) -> bool {
+        self.main == Main::Seen
+            && self.app.main_in_root()
+            && self.app.window.open_chat.as_deref() == Some(chat)
+            && !self.shown.borrow()[&ViewportId::ROOT].texts.is_empty()
     }
 
     fn shown(&self, id: u64) -> Shown {
@@ -816,4 +934,296 @@ fn a_window_in_place_gives_the_main_one_back() {
     assert_eq!(desk.app.window.open_chat.as_deref(), Some(BOB));
     assert_eq!(desk.app.actions, [Action::FocusComposer]);
     assert_eq!(desk.app.in_window(WindowId::Chat(99), open), None);
+}
+
+/// Two chats in windows of their own, the second in use, and a draft in the
+/// main window.
+fn two_chats(mut desk: Desk) -> (Desk, u64, u64) {
+    desk.write("half");
+    let ann = desk.open_apart(ANN);
+    let cy = desk.open_apart(CY);
+    desk.write("later");
+    (desk, ann, cy)
+}
+
+fn drafts(commands: &[Command]) -> Vec<(&str, &str)> {
+    commands
+        .iter()
+        .filter_map(|command| match command {
+            Command::SaveDraft { chat, text } => Some((chat.as_str(), text.as_str())),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn the_main_window_hides_and_leaves_the_chats_open() {
+    for tray in [false, true] {
+        let (mut desk, ann, cy) = two_chats(Desk::new());
+        desk.app.test_tray_shown = Some(tray);
+        let windows = [desk.viewport(ann), desk.viewport(cy)];
+        desk.sent();
+        desk.close_main();
+        assert_eq!(desk.main, Main::Unseen, "with a tray: {tray}");
+        assert_eq!(drafts(&desk.sent()), [(BOB, "half")]);
+        assert_eq!([desk.viewport(ann), desk.viewport(cy)], windows);
+        desk.focus(Some(ann));
+        desk.write("on we go");
+        assert_eq!(desk.window(ann).composer, "on we go");
+        assert_eq!(desk.window(cy).composer, "later");
+        assert_eq!(desk.shown(cy).title, "Cy");
+        // Nobody sees the chat that is open in the main one.
+        let bob = desk.app.chat(BOB).unwrap().clone();
+        desk.sent();
+        desk.send(unread(&bob));
+        assert!(reads(&desk.sent()).is_empty());
+
+        desk.act(Action::ShowWindow);
+        assert!(desk.main_shows(BOB));
+        assert_eq!(desk.app.window.composer, "half");
+        assert_eq!([desk.viewport(ann), desk.viewport(cy)], windows);
+        assert_eq!(desk.made, 1, "it is the same window all along");
+    }
+}
+
+#[test]
+fn on_wayland_a_chat_takes_the_place_of_the_closed_main_window() {
+    let (mut desk, ann, cy) = two_chats(Desk::wayland());
+    let size = (
+        desk.app.settings.window_width,
+        desk.app.settings.window_height,
+    );
+    desk.sent();
+    desk.close_main();
+    assert_eq!((desk.main, desk.made), (Main::Seen, 2));
+    assert_eq!(drafts(&desk.sent()), [(BOB, "half")]);
+    // The one used last, as it was.
+    assert_eq!(desk.viewport(cy), ViewportId::ROOT);
+    assert_eq!(desk.shown(cy).title, "Cy");
+    assert_eq!(desk.window(cy).composer, "later");
+    assert_ne!(desk.viewport(ann), ViewportId::ROOT);
+    assert_eq!(desk.shown(ann).title, "Ann");
+    desk.write(", then");
+    assert_eq!(desk.window(cy).composer, "later, then");
+    // A message is read in it as in any window.
+    let cys = desk.app.chat(CY).unwrap().clone();
+    let bobs = desk.app.chat(BOB).unwrap().clone();
+    desk.sent();
+    desk.send(unread(&bobs));
+    desk.send(unread(&cys));
+    assert_eq!(reads(&desk.sent()), [CY]);
+
+    // It closes: the other one is next, and the text stays.
+    desk.close(cy);
+    assert_eq!((desk.main, desk.made), (Main::Seen, 3));
+    assert_eq!(desk.app.drafts.get(CY).map(String::as_str), Some("later, then"));
+    assert_eq!(desk.viewport(ann), ViewportId::ROOT);
+    assert_eq!(desk.shown(ann).title, "Ann");
+    assert!(desk.app.windows.chats[0].focused);
+
+    // The main window takes its place back.
+    desk.act(Action::ShowWindow);
+    assert!(desk.main_shows(BOB));
+    assert_eq!(desk.app.window.composer, "half");
+    assert_ne!(desk.viewport(ann), ViewportId::ROOT);
+    assert_eq!(desk.shown(ann).title, "Ann");
+    assert_eq!(
+        (
+            desk.app.settings.window_width,
+            desk.app.settings.window_height
+        ),
+        size,
+        "a chat's size is not the main window's"
+    );
+}
+
+#[test]
+fn the_last_window_to_close_decides_as_the_main_one_does() {
+    for make in [Desk::new, Desk::wayland] {
+        for tray in [false, true] {
+            let (mut desk, ann, cy) = two_chats(make());
+            desk.app.test_tray_shown = Some(tray);
+            desk.close_main();
+            desk.close(ann);
+            assert!(matches!(desk.main, Main::Seen | Main::Unseen));
+            desk.close(cy);
+            assert_eq!(desk.app.drafts.get(CY).map(String::as_str), Some("later"));
+            if tray {
+                assert_eq!(desk.main, Main::Gone);
+                desk.act(Action::ShowWindow);
+                assert!(desk.main_shows(BOB), "the tray brings the main one back");
+            } else {
+                assert_eq!(desk.main, Main::Ended);
+            }
+        }
+    }
+}
+
+#[test]
+fn a_chat_that_goes_away_does_not_end_zapfast() {
+    for make in [Desk::new, Desk::wayland] {
+        let mut desk = make();
+        desk.app.test_tray_shown = Some(false);
+        desk.open_apart(ANN);
+        desk.close_main();
+        desk.send(Event::ChatRemoved { chat: ANN.into() });
+        assert!(desk.app.windows.chats.is_empty());
+        assert!(desk.main_shows(BOB));
+    }
+}
+
+#[test]
+fn quitting_keeps_what_was_typed_in_every_window() {
+    for make in [Desk::new, Desk::wayland] {
+        for closed in [false, true] {
+            let (mut desk, ..) = two_chats(make());
+            if closed {
+                desk.close_main();
+            }
+            desk.sent();
+            desk.act(Action::Quit);
+            assert_eq!(desk.main, Main::Ended);
+            let sent = desk.sent();
+            for draft in [(BOB, "half"), (CY, "later")] {
+                assert!(drafts(&sent).contains(&draft), "{draft:?} in {sent:?}");
+            }
+        }
+    }
+}
+
+/// On Wayland only a new window gets the focus, and the click's token is for
+/// that one alone.
+#[test]
+fn a_notification_brings_its_chats_window_forward() {
+    let click = |desk: &mut Desk, chat: &str| {
+        desk.app
+            .notification_opens
+            .lock()
+            .unwrap()
+            .push(crate::notify::Click {
+                target: crate::notify::NotificationTarget {
+                    account: first(),
+                    chat: chat.into(),
+                    message: Some("m1".into()),
+                },
+                activation: Some(crate::notify::ActivationToken::new("click".into())),
+            });
+        desk.settle();
+        assert_eq!(desk.app.take_window_activation(), None, "used or dropped");
+    };
+    let (mut desk, ann, cy) = two_chats(Desk::wayland());
+    let (anns, cys) = (desk.viewport(ann), desk.viewport(cy));
+    click(&mut desk, ANN);
+    assert_ne!(desk.viewport(ann), anns, "a window that is new");
+    assert_eq!((desk.viewport(cy), desk.made), (cys, 1), "alone");
+
+    // In the main one's place it cannot be made again alone: it asks.
+    desk.close_main();
+    let place = [ann, cy].map(|id| desk.viewport(id) == ViewportId::ROOT);
+    assert_eq!(place, [false, true]);
+    click(&mut desk, CY);
+    assert_eq!(desk.made, 2);
+    // By itself it is.
+    desk.close(ann);
+    click(&mut desk, CY);
+    assert_eq!((desk.viewport(cy), desk.made), (ViewportId::ROOT, 3));
+
+    let (mut desk, ann, _) = two_chats(Desk::new());
+    let anns = desk.viewport(ann);
+    click(&mut desk, ANN);
+    assert_eq!((desk.viewport(ann), desk.made), (anns, 1));
+}
+
+/// Hidden, the main window no longer shows that the microphone is on. With a
+/// tray the call goes on, as it does without any window.
+#[test]
+fn a_call_ends_with_the_main_window_unless_zapfast_stays() {
+    for (tray, phase, ends) in [
+        (false, CallPhase::Active, true),
+        (true, CallPhase::Active, false),
+        // It rings on the desktop too, and the main window comes for it.
+        (false, CallPhase::Incoming, false),
+    ] {
+        let mut desk = Desk::new();
+        desk.app.test_tray_shown = Some(tray);
+        desk.open_apart(ANN);
+        desk.app.handle_call_update(CallUpdate {
+            generation: 1,
+            chat: BOB.to_owned(),
+            direction: CallDirection::Incoming,
+            video: false,
+            phase,
+            started: (phase == CallPhase::Active).then(Instant::now),
+            muted: false,
+            camera_on: false,
+            speaker_muted: false,
+            remote_video: false,
+            video_requested: false,
+            outcome: None,
+            peer_audio: None,
+            lost_devices: Vec::new(),
+            microphone: None,
+            speaker: None,
+            camera: None,
+            group: None,
+        });
+        desk.sent();
+        desk.close_main();
+        let hung_up = desk
+            .sent()
+            .iter()
+            .any(|command| matches!(command, Command::HangupCall));
+        assert_eq!(hung_up, ends, "{phase:?} with a tray: {tray}");
+        assert_eq!(desk.main, Main::Unseen);
+    }
+}
+
+/// A new window has no scroll position of its own.
+#[test]
+fn a_window_made_again_is_at_the_same_message() {
+    let mut desk = Desk::wayland();
+    for chat in [BOB, ANN] {
+        let messages = (0..300)
+            .map(|index| {
+                let mut row = message(chat, &format!("{index}"), &format!("Line {index}"));
+                row.timestamp -= 300 - index;
+                // Rows of every height, which only drawing them tells.
+                row.content = Content::text(&"word ".repeat(1 + index as usize % 90));
+                row
+            })
+            .collect();
+        desk.app.conversations.get_mut(chat).unwrap().messages = messages;
+    }
+    let ann = desk.open_apart(ANN);
+    let anns = &mut desk.app.windows.chat_mut(ann).unwrap().window;
+    for (window, message) in [(anns, "200"), (&mut desk.app.window, "120")] {
+        window.scroll_anchor = Some(message.into());
+        window.scroll_to_bottom = false;
+    }
+    desk.settle();
+    let places = |desk: &Desk| {
+        [&desk.app.window, desk.window(ann)].map(|window| {
+            let place = window.reading_place.clone().expect("not at the end");
+            (place.message, place.top)
+        })
+    };
+    let before = places(&desk);
+    for (made, step) in [(2, None), (3, Some(Action::ShowWindow))] {
+        match step {
+            None => desk.close_main(),
+            Some(action) => desk.act(action),
+        }
+        assert_eq!(desk.made, made);
+        let after = places(&desk);
+        for (before, after) in before.iter().zip(&after) {
+            assert_eq!(before.0, after.0, "window {made}");
+            assert!((before.1 - after.1).abs() < 1.0, "{before:?} {after:?}");
+        }
+    }
+    // At the end it stays at the end.
+    desk.act(Action::ScrollToBottom);
+    assert_eq!(desk.app.window.reading_place, None);
+    desk.close_main();
+    desk.act(Action::ShowWindow);
+    assert!(desk.app.window.at_bottom);
 }

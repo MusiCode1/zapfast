@@ -22,6 +22,19 @@ use crate::model::{
 };
 use crate::nav::History;
 
+/// Where the reader is in a chat's messages, while that is not their end.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct ReadingPlace {
+    pub(crate) chat: ChatId,
+    /// The first message in view.
+    pub(crate) message: String,
+    /// How far below the top of the view its row starts; negative when part
+    /// of the row is scrolled out.
+    pub(crate) top: f32,
+    /// Whether a new window still has to go back there.
+    pub(crate) resume: bool,
+}
+
 /// The state of one window.
 pub struct Window {
     /// The chat shown. While its account is off screen, the account keeps it
@@ -358,6 +371,9 @@ pub struct Window {
     pub scroll_page: Option<Scroll>,
     /// Whether the conversation was at the bottom last frame.
     pub at_bottom: bool,
+    /// Where the open chat is being read, as of the last frame. egui has the
+    /// scroll position, but only for as long as its window lives.
+    pub(crate) reading_place: Option<ReadingPlace>,
     /// Message id to scroll into view.
     pub scroll_anchor: Option<String>,
     /// A message reached from a quote or a search result, which flashes
@@ -423,6 +439,10 @@ impl Window {
         // A new window starts with nothing focused: a message list that had
         // focus in the last one does not hold it back from the composer.
         self.messages_focused = false;
+        // It starts with nothing scrolled either.
+        if let Some(place) = &mut self.reading_place {
+            place.resume = true;
+        }
     }
 
     /// A window on `open_chat`, with nothing typed or opened in it yet.
@@ -574,6 +594,7 @@ impl Window {
             scroll_to_bottom_forced: false,
             scroll_page: None,
             at_bottom: true,
+            reading_place: None,
             scroll_anchor: None,
             jump_highlight: None,
             message_cursor: HashMap::new(),

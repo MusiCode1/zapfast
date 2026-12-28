@@ -20,6 +20,7 @@ use crate::model::{AccountId, Action, ChatId, Dialog, Page};
 use crate::theme::Palette;
 
 mod policy;
+mod root;
 
 pub(super) use policy::WindowId;
 use policy::{Fate, Owner, Place, Route, Standing};
@@ -38,6 +39,9 @@ pub(super) struct ChatWindow {
     /// The number in its viewport's id. A new number is a new window to the
     /// desktop, which is how one comes forward on Wayland.
     shown_as: u64,
+    /// Whether it is drawn in eframe's window, in the main one's place:
+    /// `Windows::root` is this one.
+    in_root: bool,
     account: AccountId,
     /// What it shows; the main window's state while this one is in place.
     pub(super) window: Window,
@@ -46,6 +50,7 @@ pub(super) struct ChatWindow {
     memory: IdTypeMap,
     /// The palette `memory` has fastframe's look in.
     look: Option<Palette>,
+    title: String,
     /// The size it was made with, constant while it is open: egui resizes a
     /// window whose builder asks for another one.
     opened_size: egui::Vec2,
@@ -54,6 +59,8 @@ pub(super) struct ChatWindow {
     shown: bool,
     /// Whether it had the focus when it was last drawn.
     focused: bool,
+    /// When it last got the focus.
+    used: Option<Instant>,
     /// Whether it comes forward with its next frame.
     raise: bool,
     /// What it has yet to run; the main window's queue while it is in place.
@@ -64,7 +71,22 @@ pub(super) struct ChatWindow {
 
 impl ChatWindow {
     fn viewport(&self) -> ViewportId {
-        ViewportId::from_hash_of(("chat-window", self.shown_as))
+        if self.in_root {
+            ViewportId::ROOT
+        } else {
+            ViewportId::from_hash_of(("chat-window", self.shown_as))
+        }
+    }
+
+    /// What the desktop makes the window from. `size` is in points, of which
+    /// each takes `scale` of the desktop's.
+    fn builder(&self, badge: &Badge, size: egui::Vec2, scale: f32) -> egui::ViewportBuilder {
+        egui::ViewportBuilder::default()
+            .with_title(self.title.clone())
+            .with_app_id(badge.app_id.clone())
+            .with_icon(badge.icon.clone())
+            .with_inner_size(size * scale)
+            .with_min_inner_size(MIN_SIZE * scale)
     }
 }
 
@@ -89,6 +111,19 @@ struct Badge {
     icon: Arc<egui::IconData>,
 }
 
+impl Badge {
+    fn new(demo: bool) -> Self {
+        Self {
+            app_id: if demo {
+                "zapfast-demo".to_owned()
+            } else {
+                fastframe_desktop::desktop_entry("zapfast")
+            },
+            icon: Arc::new(crate::util::window_icon()),
+        }
+    }
+}
+
 /// The windows besides the main one.
 #[derive(Default)]
 pub(super) struct Windows {
@@ -96,6 +131,12 @@ pub(super) struct Windows {
     /// The window in place.
     current: WindowId,
     main: Option<MainPlace>,
+    /// The window that eframe's was made for.
+    root: WindowId,
+    /// Whether the main window was closed, or hidden, and left the chats'.
+    main_closed: bool,
+    /// Whether the last chat's window to go was closed by the reader.
+    dismissed: bool,
     /// The main window's account while another account's events or queued
     /// actions are being applied.
     pub(super) main_active: Option<usize>,
@@ -589,14 +630,17 @@ impl App {
         self.windows.chats.push(ChatWindow {
             id,
             shown_as: id,
+            in_root: false,
             account,
             window: Window::new(None),
             memory: IdTypeMap::default(),
             look: None,
+            title: String::new(),
             opened_size: SIZE,
             size: SIZE,
             shown: false,
             focused: false,
+            used: None,
             raise: true,
             actions: Vec::new(),
             closing: false,
@@ -615,10 +659,6 @@ impl App {
         };
         chat.raise = true;
         self.in_window(WindowId::Chat(id), |app| app.window.focus_composer = true);
-        if self.window_hidden {
-            // The chats' windows come with the main one.
-            self.in_window(WindowId::Main, |app| app.actions.push(Action::ShowWindow));
-        }
         self.waker.wake();
     }
 
@@ -659,10 +699,10 @@ impl App {
                     linked: false,
                     can_show: false,
                 });
-            match policy::fate(standing) {
-                Fate::Stay => {}
-                Fate::Close => self.close_chat_window(id, true),
-                Fate::Discard => self.close_chat_window(id, false),
+            let fate = policy::fate(standing);
+            if fate != Fate::Stay {
+                self.windows.dismissed = closed;
+                self.close_chat_window(id, fate == Fate::Close);
             }
         }
     }
@@ -677,6 +717,7 @@ impl App {
             .map(|chat| chat.id)
             .collect();
         for id in gone {
+            self.windows.dismissed = false;
             self.close_chat_window(id, false);
         }
     }
@@ -721,25 +762,30 @@ fn bring_forward(ctx: &egui::Context, viewport: ViewportId) {
 impl App {
     /// Draws the chats' windows, inside the main window's frame and after its
     /// own view, then runs what they handed to it. Every pass of the main
-    /// window draws all of them: egui drops a window one leaves out.
-    pub(super) fn show_chat_windows(&mut self, ctx: &egui::Context) {
+    /// window draws all of them: egui drops a window one leaves out. `ui` is
+    /// the main window's, for a chat in its place.
+    pub(super) fn show_chat_windows(&mut self, ui: &mut egui::Ui) {
+        let ctx = ui.ctx().clone();
+        let ctx = &ctx;
         for viewport in std::mem::take(&mut self.windows.left) {
             crate::animation::release(ctx, crate::ui::picker::gif_animations_in(viewport));
         }
-        if self.windows.chats.is_empty() {
-            return;
+        if !self.windows.chats.is_empty() {
+            self.settle_chat_windows();
+            let chats: Vec<u64> = self.windows.chats.iter().map(|chat| chat.id).collect();
+            for id in chats {
+                self.show_chat_window(ui, id);
+            }
+            self.settle_chat_windows();
+            self.run_handed(ctx);
+            self.report_presence();
         }
-        self.settle_chat_windows();
-        let chats: Vec<u64> = self.windows.chats.iter().map(|chat| chat.id).collect();
-        for id in chats {
-            self.show_chat_window(ctx, id);
-        }
-        self.settle_chat_windows();
-        self.run_handed(ctx);
-        self.report_presence();
+        self.settle_root(ctx);
     }
 
-    fn show_chat_window(&mut self, ctx: &egui::Context, id: u64) {
+    fn show_chat_window(&mut self, ui: &mut egui::Ui, id: u64) {
+        let ctx = ui.ctx().clone();
+        let ctx = &ctx;
         let title = self
             .in_window(WindowId::Chat(id), |app| {
                 if app.app_lock.is_locked() {
@@ -757,29 +803,45 @@ impl App {
             && self
                 .windows
                 .chat(id)
-                .is_some_and(|chat| chat.raise && chat.shown);
+                .is_some_and(|chat| chat.raise && chat.shown && !chat.in_root);
         let anew = anew.then(|| self.windows.number());
         let Some(chat) = self.windows.chat_mut(id) else {
             return;
         };
         let raise = std::mem::take(&mut chat.raise);
+        let first = chat.look.is_none();
+        let new_look = chat.look != Some(palette);
+        chat.look = Some(palette);
+        if chat.in_root {
+            chat.shown = true;
+            if chat.title != title {
+                ctx.send_viewport_cmd_to(ViewportId::ROOT, ViewportCommand::Title(title.clone()));
+                chat.title = title;
+            }
+            // Nothing but this chat is ever drawn in this window, so what
+            // egui keeps for it stays where it is.
+            self.in_window(WindowId::Chat(id), |app| {
+                if first {
+                    app.window.attach(ctx);
+                    crate::theme::keep_system_frame(ctx);
+                }
+                app.chat_window_ui(ui, id);
+            });
+            return;
+        }
         if let Some(number) = anew {
             crate::animation::release(ctx, crate::ui::picker::gif_animations_in(chat.viewport()));
             chat.shown_as = number;
             chat.opened_size = chat.size;
         }
-        chat.shown = true;
+        let made = !std::mem::replace(&mut chat.shown, true) || anew.is_some();
+        chat.title = title;
         let viewport = chat.viewport();
-        let builder = egui::ViewportBuilder::default()
-            .with_title(title)
-            .with_app_id(badge.app_id)
-            .with_icon(badge.icon)
-            .with_inner_size(chat.opened_size)
-            .with_min_inner_size(MIN_SIZE);
-        let first = chat.look.is_none();
-        let new_look = chat.look != Some(palette);
-        chat.look = Some(palette);
+        let builder = chat.builder(&badge, chat.opened_size, 1.0);
         let mut memory = std::mem::take(&mut chat.memory);
+        if raise && made {
+            self.activate_next_window();
+        }
         ctx.data_mut(|data| std::mem::swap(data, &mut memory));
         if new_look {
             crate::ui::look::install(ctx, &palette);
@@ -799,15 +861,30 @@ impl App {
         }
     }
 
+    /// Gives the window about to be made the token of the notification click
+    /// that asked for it, if any.
+    fn activate_next_window(&mut self) {
+        let token = self.window_activation.take();
+        #[cfg(all(target_os = "linux", not(test)))]
+        if let Some(token) = token {
+            crate::notify::hand_to_next_window(token);
+        }
+        #[cfg(not(all(target_os = "linux", not(test))))]
+        drop(token);
+    }
+
     /// Brings forward the windows a notification or another launch asked
     /// for, before anything is drawn: while all of them are minimized,
     /// nothing is.
     pub(super) fn raise_shown_windows(&mut self, ctx: &egui::Context) {
         if self.wayland {
+            self.raise_root_chat(ctx);
             return;
         }
         for chat in &mut self.windows.chats {
             if chat.shown && std::mem::take(&mut chat.raise) {
+                // Only a window that is made can use it.
+                self.window_activation.take();
                 bring_forward(ctx, chat.viewport());
             }
         }
@@ -827,10 +904,19 @@ impl App {
         self.apply_actions(ctx);
         self.end_window(ctx, frame);
         let size = ctx.content_rect().size();
-        let closed = ctx.input(|input| input.viewport().close_requested());
         if let Some(chat) = self.windows.chat_mut(id) {
             chat.size = size;
-            chat.closing |= closed;
+        }
+    }
+
+    /// Leaves what was picked in macOS's menu bar to the window that has the
+    /// keyboard, as its shortcuts are pressed there.
+    #[cfg(target_os = "macos")]
+    pub(super) fn run_menu(&mut self) {
+        let hidden = self.hidden();
+        match self.windows.chats.iter_mut().find(|chat| chat.focused) {
+            Some(chat) => chat.actions.extend(crate::macos::drain(false)),
+            None => self.actions.extend(crate::macos::drain(hidden)),
         }
     }
 
@@ -838,14 +924,7 @@ impl App {
         let demo = self.backend.is_offline();
         self.windows
             .badge
-            .get_or_insert_with(|| Badge {
-                app_id: if demo {
-                    "zapfast-demo".to_owned()
-                } else {
-                    fastframe_desktop::desktop_entry("zapfast")
-                },
-                icon: Arc::new(crate::util::window_icon()),
-            })
+            .get_or_insert_with(|| Badge::new(demo))
             .clone()
     }
 
@@ -890,7 +969,10 @@ impl App {
             chat.memory = IdTypeMap::default();
             chat.look = None;
             chat.shown = false;
+            // A new window gets the focus anew, and gives it to the message
+            // field.
             chat.focused = false;
+            chat.window.window_focused = false;
             chat.opened_size = chat.size;
         }
     }
@@ -904,6 +986,9 @@ impl App {
         if let WindowId::Chat(id) = self.windows.current
             && let Some(chat) = self.windows.chat_mut(id)
         {
+            if focused && !chat.focused {
+                chat.used = Some(Instant::now());
+            }
             chat.focused = focused;
         }
     }
@@ -969,13 +1054,15 @@ impl App {
     }
 
     /// The chat of each account that its worker loads first: the one on
-    /// screen, the main window's before the others'.
+    /// screen, the main window's before the others' unless it is closed.
     pub(super) fn chat_in_view(&self, index: usize) -> Option<ChatId> {
         let account = &self.accounts[index].id;
-        let main = (index == self.main_index())
-            .then(|| self.main_window().open_chat.clone())
-            .flatten();
-        main.or_else(|| {
+        let main = || {
+            (index == self.main_index())
+                .then(|| self.main_window().open_chat.clone())
+                .flatten()
+        };
+        let apart = || {
             let mut own = self
                 .windows
                 .chats
@@ -985,7 +1072,12 @@ impl App {
                 .find(|chat| chat.focused)
                 .or_else(|| own.next())
                 .and_then(|chat| self.window_of(chat).open_chat.clone())
-        })
+        };
+        if self.windows.main_closed {
+            apart().or_else(main)
+        } else {
+            main().or_else(apart)
+        }
     }
 
     /// The message whose receipts another window of the account follows.

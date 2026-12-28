@@ -472,6 +472,7 @@ fn run() -> eframe::Result<()> {
             } else {
                 lease.peek(|app: &app::App| app.settings.window_geometry())
             };
+            let chat = lease.peek(app::App::chat_in_next_window);
             #[cfg(feature = "demo")]
             let shot = shot.clone();
             #[cfg(feature = "demo")]
@@ -501,7 +502,7 @@ fn run() -> eframe::Result<()> {
             drop(activation);
             eframe::run_native(
                 "ZapFast",
-                native_options(demo, geometry, transparent),
+                native_options(demo, geometry, transparent, chat),
                 Box::new(move |cc| {
                     let mut app = lease.take(&cc.egui_ctx);
                     app.attach(&cc.egui_ctx);
@@ -691,11 +692,20 @@ fn tour_script(name: &str) -> zapfast::demo::tour::Script {
     zapfast::demo::tour::Script::from_name(name).unwrap_or_default()
 }
 
+/// The next window: the main one, or on Wayland `chat`'s in its place while
+/// that is closed.
 fn native_options(
     demo: bool,
     geometry: fastframe_shell::window::Geometry,
     transparent: bool,
+    chat: Option<egui::ViewportBuilder>,
 ) -> eframe::NativeOptions {
+    if let Some(chat) = chat {
+        return eframe::NativeOptions {
+            viewport: chat.with_transparent(transparent),
+            ..Default::default()
+        };
+    }
     let default_size = demo_size_arg().unwrap_or([1180.0, 780.0]);
     let viewport = egui::ViewportBuilder::default()
         .with_title(if demo { "ZapFast Demo" } else { "ZapFast" })
@@ -917,8 +927,14 @@ impl Shell {
         app.window_logic(ctx);
         #[cfg(all(unix, not(target_os = "macos")))]
         self.links.drive(ctx, frame);
+        // A window that was hidden is on screen once this frame is done.
         #[cfg(target_os = "windows")]
-        if std::mem::take(&mut app.raise_window) && !raise_window(frame) {
+        if frame
+            .winit_window()
+            .is_none_or(|window| window.is_visible() != Some(false))
+            && std::mem::take(&mut app.raise_window)
+            && !raise_window(frame)
+        {
             ctx.send_viewport_cmd_to(
                 egui::ViewportId::ROOT,
                 egui::ViewportCommand::Minimized(false),

@@ -326,9 +326,130 @@ pub fn fate(standing: Standing) -> Fate {
     }
 }
 
+/// What this desktop, and what is set, leave to do with a window.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Desktop {
+    /// It can hide a window and show it again, which Wayland cannot.
+    pub hides: bool,
+    /// ZapFast runs on without a window: the tray or the Dock brings one
+    /// back.
+    pub stays: bool,
+}
+
+/// What becomes of the window eframe runs on, the main one unless a chat's
+/// took its place. The others are gone with it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Root {
+    Keep,
+    /// It hides where it is, and the others stay as they are.
+    Hide,
+    /// Every window is closed and made again at once, the main one only if
+    /// it is not closed: else a chat's takes its place.
+    Rebuild,
+    /// It closes, and ZapFast runs on without a window.
+    Leave,
+    /// It closes, and ZapFast ends.
+    Quit,
+    /// The main window comes back.
+    Show,
+}
+
+/// Closing the main window, or hiding it, with `others` still open.
+pub fn main_closes(others: bool, desktop: Desktop) -> Root {
+    match (others, desktop) {
+        (true, Desktop { hides: true, .. }) => Root::Hide,
+        (true, Desktop { hides: false, .. }) => Root::Rebuild,
+        (false, Desktop { stays: true, .. }) => Root::Leave,
+        (false, Desktop { stays: false, .. }) => Root::Quit,
+    }
+}
+
+/// The chats' windows that are left while the main one is closed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Left {
+    pub any: bool,
+    /// One of them is in the main window's place.
+    pub in_place: bool,
+    /// The last to go was closed by the reader, not with its chat.
+    pub dismissed: bool,
+}
+
+/// What follows once a chat's window went while the main one is closed.
+pub fn chat_closes(left: Left, desktop: Desktop) -> Root {
+    if left.any {
+        if desktop.hides || left.in_place {
+            Root::Keep
+        } else {
+            Root::Rebuild
+        }
+    } else if desktop.stays {
+        Root::Leave
+    } else if left.dismissed {
+        Root::Quit
+    } else {
+        // A chat that was deleted or locked must not end ZapFast.
+        Root::Show
+    }
+}
+
+/// Where the main window is, or the chat's in its place.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MainIs {
+    Open,
+    /// Closed or hidden, with chats' windows open.
+    Closed,
+    /// There is no window at all.
+    Gone,
+}
+
+/// How a window that is to be shown comes forward.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Showing {
+    /// The shell makes it.
+    Make,
+    /// It was hidden where it is.
+    Unhide,
+    /// Every window is closed and made again at once, as a Wayland
+    /// compositor gives the focus only to a window that is new.
+    Rebuild,
+    /// It asks for attention: reopening it would reopen the others.
+    Ask,
+    Raise,
+}
+
+/// Showing the main window, or the chat's in its place, with `others` open
+/// besides it.
+pub fn root_shows(root: MainIs, others: bool, hides: bool) -> Showing {
+    match (root, hides) {
+        (MainIs::Gone, _) => Showing::Make,
+        (MainIs::Closed, true) => Showing::Unhide,
+        (MainIs::Closed, false) => Showing::Rebuild,
+        (MainIs::Open, true) => Showing::Raise,
+        (MainIs::Open, false) if others => Showing::Ask,
+        (MainIs::Open, false) => Showing::Rebuild,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const X11: Desktop = Desktop {
+        hides: true,
+        stays: false,
+    };
+    const X11_TRAY: Desktop = Desktop {
+        hides: true,
+        stays: true,
+    };
+    const WAYLAND: Desktop = Desktop {
+        hides: false,
+        stays: false,
+    };
+    const WAYLAND_TRAY: Desktop = Desktop {
+        hides: false,
+        stays: true,
+    };
 
     fn account(id: &str) -> AccountId {
         AccountId(id.to_owned())
@@ -531,6 +652,90 @@ mod tests {
             ),
         ] {
             assert_eq!(fate(standing), expected, "{standing:?}");
+        }
+    }
+
+    #[test]
+    fn the_main_window_closes_without_the_chats() {
+        for (others, desktop, expected) in [
+            (true, X11, Root::Hide),
+            (true, X11_TRAY, Root::Hide),
+            (true, WAYLAND, Root::Rebuild),
+            (true, WAYLAND_TRAY, Root::Rebuild),
+            // On its own it closes as it always has.
+            (false, X11, Root::Quit),
+            (false, X11_TRAY, Root::Leave),
+            (false, WAYLAND, Root::Quit),
+            (false, WAYLAND_TRAY, Root::Leave),
+        ] {
+            assert_eq!(main_closes(others, desktop), expected, "{desktop:?}");
+        }
+    }
+
+    #[test]
+    fn the_last_chat_to_close_takes_zapfast_along_unless_it_stays() {
+        let others = Left {
+            any: true,
+            in_place: false,
+            dismissed: true,
+        };
+        let in_place = Left {
+            in_place: true,
+            ..others
+        };
+        let none = Left {
+            any: false,
+            ..others
+        };
+        let gone = Left {
+            dismissed: false,
+            ..none
+        };
+        for (left, desktop, expected) in [
+            (others, X11, Root::Keep),
+            (others, X11_TRAY, Root::Keep),
+            // The one in the main window's place closed: the next takes it.
+            (others, WAYLAND, Root::Rebuild),
+            (others, WAYLAND_TRAY, Root::Rebuild),
+            (in_place, WAYLAND, Root::Keep),
+            (in_place, WAYLAND_TRAY, Root::Keep),
+            (none, X11, Root::Quit),
+            (none, WAYLAND, Root::Quit),
+            (none, X11_TRAY, Root::Leave),
+            (none, WAYLAND_TRAY, Root::Leave),
+            (gone, X11, Root::Show),
+            (gone, WAYLAND, Root::Show),
+            (gone, X11_TRAY, Root::Leave),
+            (gone, WAYLAND_TRAY, Root::Leave),
+        ] {
+            assert_eq!(
+                chat_closes(left, desktop),
+                expected,
+                "{left:?} {desktop:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_main_window_comes_back_from_where_it_is() {
+        for (main, others, hides, expected) in [
+            (MainIs::Gone, false, true, Showing::Make),
+            (MainIs::Gone, false, false, Showing::Make),
+            (MainIs::Closed, true, true, Showing::Unhide),
+            (MainIs::Closed, true, false, Showing::Rebuild),
+            // The last chat's window went, and the main one comes instead.
+            (MainIs::Closed, false, true, Showing::Unhide),
+            (MainIs::Closed, false, false, Showing::Rebuild),
+            (MainIs::Open, false, true, Showing::Raise),
+            (MainIs::Open, true, true, Showing::Raise),
+            (MainIs::Open, false, false, Showing::Rebuild),
+            (MainIs::Open, true, false, Showing::Ask),
+        ] {
+            assert_eq!(
+                root_shows(main, others, hides),
+                expected,
+                "{main:?} {others} {hides}"
+            );
         }
     }
 }

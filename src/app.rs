@@ -2366,25 +2366,10 @@ impl App {
 
     /// Updates the linked app while no window exists.
     pub fn window_gone(&mut self) {
-        self.in_every_window(|app| {
-            app.flush_open_draft();
-            app.note_focus(false);
-        });
-        self.clear_chat_lock_entry();
-        if self.window.dialog == Some(Dialog::UnlockLockedChats) {
-            self.window.dialog = None;
-        }
-        if self.locked_folder || self.secret_code_matched() {
-            self.close_locked_folder();
-            self.search.clear();
-            self.search_hits.clear();
-        }
+        self.leave_main_window();
         self.window_hidden = true;
         self.hide_intent = false;
         self.wants_show = false;
-        // The window is gone with the full screen it was in; a new one starts
-        // at its normal size.
-        self.call_fullscreen = false;
         // Wayland's clipboard belongs to the client that made the selection,
         // and this one stops answering for it with its window: eframe keeps
         // the event loop for the next window without dispatching it, so other
@@ -2508,7 +2493,7 @@ impl App {
 
     fn handle_tray(&mut self) {
         self.sync_tray();
-        let hidden = self.window_hidden;
+        let hidden = self.hidden();
         // A Dock click on macOS only ever shows the window.
         if let Some(dock) = &self.dock {
             let events = dock.events();
@@ -2546,7 +2531,7 @@ impl App {
             .focus_left
             .is_some_and(|left| now.duration_since(left) < TRAY_FOCUS_GRACE);
         Some(
-            if !self.window_hidden && (self.has_focus || lost_focus_just_now) {
+            if !self.hidden() && (self.has_focus || lost_focus_just_now) {
                 Action::HideWindow
             } else {
                 Action::ShowWindow
@@ -2557,8 +2542,7 @@ impl App {
     /// Follows the window's own focus, which `window_focused` does not: that
     /// one stays false behind the app lock.
     fn track_focus(&mut self, ctx: &egui::Context, now: Instant) {
-        let focused =
-            !self.window_hidden && ctx.input(|input| input.viewport().focused) == Some(true);
+        let focused = !self.hidden() && ctx.input(|input| input.viewport().focused) == Some(true);
         if self.has_focus && !focused {
             self.focus_left = Some(now);
         }
@@ -3138,6 +3122,7 @@ impl App {
         self.call_member_textures.clear();
         self.window.detach();
         self.detach_chat_windows();
+        self.attach_root();
         for staged in self
             .accounts
             .iter_mut()
@@ -3156,8 +3141,10 @@ impl App {
         self.wants_focus = true;
         // egui reads macOS's maximized state only at creation, where the
         // builder's request is enough.
-        self.pending_maximize = (!cfg!(target_os = "macos") && self.settings.window_maximized)
-            .then(|| PendingMaximize::new(Instant::now()));
+        self.pending_maximize = (!cfg!(target_os = "macos")
+            && self.settings.window_maximized
+            && self.main_in_root())
+        .then(|| PendingMaximize::new(Instant::now()));
         // Register transcript copy formatting once per egui context.
         ctx.add_plugin(crate::transcript::CopyAnnotator);
         self.window.attach(ctx);
@@ -3188,7 +3175,10 @@ impl App {
             .ok();
         self.applied_dark = None;
         self.theme_transition = fastframe_theme::Transition::default();
-        self.zoom_applied = false;
+        // Before the first frame, which makes the chats' windows: their sizes
+        // are in points.
+        ctx.set_zoom_factor(self.settings.zoom);
+        self.zoom_applied = true;
         self.window_hidden = false;
         self.hide_intent = false;
         self.wants_show = false;
@@ -9074,16 +9064,13 @@ impl App {
     /// passes eframe runs without `ui` for a minimized or covered one. Call it
     /// from `eframe::App::logic`, after [`Self::background_frame`].
     pub fn window_logic(&mut self, ctx: &egui::Context) {
-        self.sync_window_state(ctx);
+        if self.main_in_root() {
+            self.sync_window_state(ctx);
+        }
         // Close the window and continue headless when background mode is
         // enabled. Decided here rather than in `frame_ui`, which eframe skips
         // for a minimized window: closing one from the taskbar quit instead.
-        if ctx.input(|input| input.viewport().close_requested())
-            && !self.quit_requested
-            && self.keeps_running_on_close()
-        {
-            self.hide_intent = true;
-        }
+        self.close_asked_windows(ctx);
     }
 
     pub fn load_custom_themes(&mut self) {
@@ -12168,7 +12155,7 @@ impl App {
                     // Decorations are fixed when a window is made. Replace
                     // the window, keeping the chat, the link and any call:
                     // the shell opens the next one at once.
-                    if cfg!(any(windows, target_os = "linux")) && !self.window_hidden {
+                    if cfg!(any(windows, target_os = "linux")) && !self.hidden() {
                         self.reopen = true;
                         ctx.send_viewport_cmd_to(
                             egui::ViewportId::ROOT,
@@ -12622,50 +12609,10 @@ impl App {
                 self.quit_requested = true;
                 ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Close);
             }
-            Action::ShowWindow => {
-                // A clicked notification's token goes to the window made for
-                // it (`take_window_activation`). An open window cannot use
-                // one (winit cannot activate an existing window with a
-                // token), so it is dropped where no window is made.
-                if self.window_hidden {
-                    // The headless loop in `main` will create the window.
-                    self.wants_show = true;
-                } else if self.wayland && self.raise_on_compositor() {
-                    // The compositor (niri) focused the existing window and
-                    // switched to its workspace, so nothing is reopened.
-                    self.window_activation.take();
-                } else if self.wayland {
-                    // Wayland drops a programmatic focus or unminimize
-                    // request, so a minimized or covered window cannot come
-                    // forward that way. Close it and let the shell open a
-                    // fresh one at once: the compositor raises a new toplevel,
-                    // and a notification click lands on a visible window.
-                    self.reopen = true;
-                    ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Close);
-                } else if cfg!(windows) {
-                    self.window_activation.take();
-                    // winit's Windows focus presses and releases a synthetic
-                    // Alt, which arrives as Right Alt and toggles any global
-                    // hotkey bound to it (a voice chat's mute key). The shell
-                    // restores and raises the window through Win32 instead,
-                    // and falls back to egui's focus only if Windows refuses.
-                    self.raise_window = true;
-                    ctx.request_repaint();
-                } else {
-                    self.window_activation.take();
-                    // Focus alone leaves a minimized window where it is on
-                    // Windows, so restore it first.
-                    ctx.send_viewport_cmd_to(
-                        egui::ViewportId::ROOT,
-                        egui::ViewportCommand::Minimized(false),
-                    );
-                    ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Focus);
-                }
-            }
+            Action::ShowWindow => self.show_main_window(ctx),
             Action::HideWindow => {
-                if self.tray_shown() {
-                    self.hide_intent = true;
-                    ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Close);
+                if self.tray_shown() && !self.hidden() {
+                    self.close_main_window(ctx, true);
                 }
             }
             // Route through the configured window-close behavior.
@@ -13183,14 +13130,14 @@ impl App {
     pub fn background_frame(&mut self, ctx: &egui::Context) {
         // Events are drained before frame_ui observes focus. Losing focus in
         // this frame must take effect before an incoming chat update can read it.
-        if self.window_hidden || ctx.input(|input| input.viewport().focused) == Some(false) {
+        if self.hidden() || ctx.input(|input| input.viewport().focused) == Some(false) {
             self.window.window_focused = false;
         }
         self.tick_app_lock(ctx);
         // Nobody sees a viewfinder without a window, and its photo is for
         // the chat it was opened in: leaving either, however, ends the camera.
         self.in_every_window(|app| {
-            if app.window_hidden || app.camera_target() != app.window.camera_chat {
+            if app.hidden() || app.camera_target() != app.window.camera_chat {
                 app.window.camera = None;
             }
         });
@@ -13206,7 +13153,7 @@ impl App {
         self.track_focus(ctx, Instant::now());
         self.handle_tray();
         #[cfg(target_os = "macos")]
-        self.actions.extend(crate::macos::drain(self.window_hidden));
+        self.run_menu();
         self.handle_control_commands();
         self.poll_custom_themes();
         let wallpaper = self.account().settings.wallpaper_image.clone();
@@ -13223,14 +13170,8 @@ impl App {
         self.tick_audio(ctx);
         self.tick_video(ctx);
         self.apply_actions(ctx);
-        if self.window_hidden {
-            // Not drawn, the chats' windows still do what they were asked.
-            self.in_chat_windows(|app| app.apply_actions(ctx));
-            self.settle_chat_windows();
-            self.run_handed(ctx);
-        }
         self.raise_shown_windows(ctx);
-        let focused_now = !self.window_hidden
+        let focused_now = !self.hidden()
             && !self.app_lock.is_locked()
             && (self.window.window_focused
                 || ctx.input(|input| input.viewport().focused) == Some(true));
@@ -14560,7 +14501,7 @@ impl App {
             self.palette.vibrant(),
             self.palette.window.a() < 255,
         );
-        if wanted != transparent && !self.reopen && !self.window_hidden {
+        if wanted != transparent && !self.reopen && !self.hidden() {
             self.reopen = true;
             ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Close);
         }
@@ -14574,15 +14515,18 @@ impl App {
             ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Focus);
         }
         self.apply_theme(ctx);
-        let frame = self.begin_window(ui);
-        self.refresh_all_unread();
-        crate::ui::show(self, ui);
-        self.settle_spring_load();
-        self.apply_actions(ctx);
-        self.end_window(ctx, frame);
-        // The old colours, if a change is being revealed, go over everything.
-        self.theme_transition.paint(ctx);
-        self.show_chat_windows(ctx);
+        if self.draws_main() {
+            let frame = self.begin_window(ui);
+            self.refresh_all_unread();
+            crate::ui::show(self, ui);
+            self.settle_spring_load();
+            self.apply_actions(ctx);
+            self.end_window(ctx, frame);
+            // The old colours, if a change is being revealed, go over
+            // everything.
+            self.theme_transition.paint(ctx);
+        }
+        self.show_chat_windows(ui);
         // Release the image caches of everything that scrolled away, and the
         // frames of animations that stopped. After every window: they share
         // the caches.
@@ -16097,6 +16041,7 @@ mod calls;
 mod window;
 mod windows;
 pub use calls::CallPerson;
+pub(crate) use window::ReadingPlace;
 pub use window::Window;
 
 /// The composer characters in `start..end`, if the range is a real one.

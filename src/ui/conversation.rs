@@ -11,7 +11,9 @@ use egui::{
 };
 
 use crate::animation;
-use crate::app::{App, Conversation, JumpHighlight, KeyScroll, LinkPreviewState, RowHeight};
+use crate::app::{
+    App, Conversation, JumpHighlight, KeyScroll, LinkPreviewState, ReadingPlace, RowHeight,
+};
 use crate::bidi::{PainterExt as _, ResponseExt as _, TextEditExt as _};
 use crate::geo::Spot;
 use crate::markup;
@@ -3618,6 +3620,27 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32) {
     // Stuck to the end as the frame starts: whatever the reader did before is
     // behind them, so reaching the top again takes a move of their own.
     let stuck_to_end = app.window.scroll_to_bottom;
+    // A window that replaced another one goes back to where the reader was,
+    // unless something else already says where to go. Without messages yet, it
+    // waits for them.
+    let resume = app
+        .window
+        .reading_place
+        .as_ref()
+        .filter(|place| place.resume && place.chat == chat.id)
+        .filter(|_| {
+            !app.window.scroll_to_bottom
+                && app.window.scroll_anchor.is_none()
+                && divider.as_ref().is_none_or(|(.., placed)| *placed)
+        })
+        .cloned();
+    let resume_waits = resume.is_some() && conversation.messages.is_empty();
+    let resuming = resume
+        .as_ref()
+        .filter(|place| conversation.message(&place.message).is_some());
+    // The first row in view, and where it starts from the top of the view.
+    let mut first_in_view: Option<(&str, f32)> = None;
+    let mut content_top = 0.0;
     // The message a quote or search result jumped to flashes once in view.
     let jump = app
         .window
@@ -3829,7 +3852,11 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32) {
     let output = scroll
         .id_salt(("messages", &chat.id))
         .auto_shrink([false, false])
-        .stick_to_bottom(view.reaction.is_none() && !(text_selection.is_some() && drag_frame))
+        .stick_to_bottom(
+            view.reaction.is_none()
+                && resuming.is_none()
+                && !(text_selection.is_some() && drag_frame),
+        )
         .scroll_source(if view.reaction.is_some() {
             egui::scroll_area::ScrollSource::NONE
         } else {
@@ -3840,6 +3867,7 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32) {
             // Scroll while selecting near an edge. `scroll_with_delta` also
             // releases stick-to-bottom; setting the offset directly does not.
             let viewport = ui.clip_rect();
+            content_top = ui.max_rect().top();
             ui.ctx().data_mut(|data| {
                 data.insert_temp(
                     text_selection_id.with("painted-offset"),
@@ -3982,6 +4010,14 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32) {
                         }
                         if keep_place.as_deref() == Some(message.id.as_str()) {
                             keep_top = Some(before);
+                        }
+                        if let Some(place) = resuming
+                            && row_contains(&place.message)
+                        {
+                            ui.scroll_with_delta_animation(
+                                vec2(0.0, viewport.top() + place.top - before),
+                                egui::style::ScrollAnimation::none(),
+                            );
                         }
                         let new_day = previous.is_none_or(|previous| {
                             crate::util::day_key(previous.timestamp)
@@ -4635,6 +4671,7 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32) {
                             && before < viewport.bottom()
                         {
                             visible_day = Some((message.timestamp, day_separator_top));
+                            first_in_view = Some((message.id.as_str(), before - viewport.top()));
                         }
                         if before + height <= viewport.top() {
                             grew_above += measured - height;
@@ -4901,6 +4938,7 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32) {
     // offset, so the shift never shows.
     if grew_above.abs() >= 0.5
         && !lay_out_all
+        && resuming.is_none()
         && !scroll_to_bottom
         && !at_bottom
         && key_scroll.is_none_or(|scroll| scroll.kind != Scroll::Top)
@@ -4929,6 +4967,19 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32) {
     if first_show && pinned && !redo && (output.state.clamped_offset().y - offset).abs() >= 0.5 {
         ui.ctx().request_discard("scrolled to the end");
     }
+    // The same for a new window that went back to the reader's place.
+    if resuming.is_some() && !redo {
+        ui.ctx().request_discard("went back to the reader's place");
+    }
+    // Where this frame leaves the reader: the rows were painted before what
+    // the frame scrolled by.
+    let scrolled = output.state.clamped_offset().y - (output.inner_rect.top() - content_top);
+    let reading = first_in_view.map(|(message, top)| ReadingPlace {
+        chat: chat.id.clone(),
+        message: message.to_owned(),
+        top: top - scrolled,
+        resume: false,
+    });
     // A link focused with Tab reveals itself at the top, and that reveal is
     // the program placing the view, not the reader moving it (#842): forget
     // an earlier move, so leaving the link does not turn the reveal into an
@@ -5083,6 +5134,11 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32) {
         // Scrolling up releases stick-to-bottom.
         app.window.scroll_to_bottom = false;
     }
+    app.window.reading_place = if resume_waits {
+        resume
+    } else {
+        reading.filter(|_| !at_bottom && !app.window.scroll_to_bottom)
+    };
     // Show a return-to-bottom button while reading older messages.
     if !at_bottom {
         let rect = output.inner_rect;

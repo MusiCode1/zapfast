@@ -1467,6 +1467,17 @@ pub fn readable_on(background: Color32, color: Color32, toward: Color32, target:
 /// the settings say: every chat's own window does.
 fn system_frame(ctx: &egui::Context) -> bool {
     ctx.viewport_id() != egui::ViewportId::ROOT
+        || ctx.data(|data| data.get_temp(system_frame_id()).unwrap_or(false))
+}
+
+fn system_frame_id() -> egui::Id {
+    egui::Id::unique("system-frame")
+}
+
+/// Notes that `ctx` draws a chat in the main window's place, for
+/// [`system_frame`].
+pub(crate) fn keep_system_frame(ctx: &egui::Context) {
+    ctx.data_mut(|data| data.insert_temp(system_frame_id(), true));
 }
 
 /// Native macOS layout, also selectable in offline layout previews.
