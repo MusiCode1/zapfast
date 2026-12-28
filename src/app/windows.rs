@@ -915,9 +915,7 @@ impl App {
         self.end_window(ctx, frame);
         let size = ctx.content_rect().size();
         if let Some(chat) = self.windows.chat_mut(id) {
-            let settled = chat
-                .made
-                .is_some_and(|made| made.elapsed() >= SIZE_SETTLES);
+            let settled = chat.made.is_some_and(|made| made.elapsed() >= SIZE_SETTLES);
             let last = std::mem::replace(&mut chat.drawn_size, size);
             chat.size = policy::next_size(chat.size, last, size, settled);
         }
