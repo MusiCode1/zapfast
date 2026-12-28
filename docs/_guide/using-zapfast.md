@@ -1213,6 +1213,38 @@ The panel also shows a group's description. You can select and copy its text,
 and a long description shows its first six lines and **Read more** for the
 rest. To change the description, use your phone.
 
+### A chat in its own window
+
+Click a chat in the list with Ctrl held (Command on macOS), or right-click it
+and choose **Open in new window**, to keep it beside the main window. What you
+were writing there moves along. You can open several, from any of your linked
+numbers; each stays on its number when the main window switches to another.
+
+A chat is open in one window at a time. Opening it from the list, a
+notification, or a link brings its own window forward, and `Alt+↑/↓` skips it.
+Anything else you open from a chat's window, such as another chat, Settings, or
+a call, shows in the main one. A message counts as read only when the window
+that shows it is in front.
+
+`Ctrl+W` (`Command+W` on macOS) closes the window in front. The chat keeps its
+draft and goes back to the list. The others stay open when you close the main
+window; open that again from the tray icon, the Dock, or by launching ZapFast
+once more. The last window to close leaves ZapFast running or ends it, as
+described under [Notifications and the tray](#notifications-and-the-tray).
+Without a tray icon, a call ends with the main window.
+
+Wayland lets an app neither hide a window nor bring one forward, so there
+ZapFast closes a window and opens it anew. When you close or reopen the main
+window, that is all of them: each comes back with its chat, its unsent text, and
+its place in the messages, but a tiling desktop may arrange them differently.
+When the main window is open behind others, showing it from the tray marks it in
+the taskbar instead, except on compositors that let ZapFast raise it (niri and
+Hyprland).
+
+Chats' windows always have the system's title bar, also with ZapFast's own in
+the main window. They close with ZapFast and are not opened again when it
+starts. Locked chats have no window of their own.
+
 ## Links
 
 A phone number in a message is a link: clicking it offers to start a chat
@@ -1351,9 +1383,10 @@ account's archive; the refresh button in the list's header reads them again.
 
 ## Notifications and the tray
 
-Closing the window keeps ZapFast linked in the tray, unless **Keep running when
-the window closes** is off, which also leaves out the tray icon. On macOS,
-closing the window always keeps ZapFast running in the Dock, as other Mac apps
+Closing the window, or the last one while [chats have windows of their
+own](#a-chat-in-its-own-window), keeps ZapFast linked in the tray, unless
+**Keep running when the window closes** is off, which also leaves out the tray
+icon. On macOS, closing the window always keeps ZapFast running in the Dock, as other Mac apps
 do: click the Dock icon to reopen the window, and turn off **Show in the menu
 bar** if you do not want the menu bar icon. With the icon, click it to open its
 menu, then choose **Show or hide ZapFast**. On Linux and Windows, click the tray icon to reopen it, and click it

@@ -15,8 +15,8 @@ use crate::backend::LinkStatus;
 use crate::calls::{CallPhase, CallUpdate};
 use crate::model::CallDirection;
 use crate::model::{
-    Chat, ChatMedia, Contact, Content, Delivery, Dialog, InfoPanel, InfoView, LinkPreview, Media,
-    MediaTab, MentionRef, Message, Page, Quoted, Reaction,
+    Action, Chat, ChatMedia, Contact, Content, Delivery, Dialog, InfoPanel, InfoView, LinkPreview,
+    Media, MediaTab, MentionRef, Message, Page, Quoted, Reaction,
 };
 use crate::settings::ThemeChoice;
 
@@ -3160,6 +3160,10 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                 app.window.open_chat = Some(id.into());
             }
             "meta-ai" => meta_ai_sample(app),
+            // Two chats in windows of their own, beside the main one.
+            "chat-windows" => app.actions.extend(
+                [&SAMPLES[2], &SAMPLES[4]].map(|chat| Action::OpenChatWindow(chat.id.to_owned())),
+            ),
             "locked" => {
                 app.chats[0].locked = true;
                 app.window.open_chat = None;
@@ -12732,6 +12736,7 @@ mod tests {
             "communities,light",
             "communities-list",
             "communities-chat",
+            "chat-windows",
             "communities-pinned",
             "communities-pinned,light",
             "community-badges",

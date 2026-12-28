@@ -77,6 +77,8 @@ without a camera. `typing`, `mention`, and
 everyone suggestion at the top of the composer list.
 Use `--demo-page blocked` to preview a blocked conversation, `blocked-contacts`
 for the privacy list, or `block-confirm` for its confirmation.
+Use `--demo-page chat-windows` to open two chats in windows of their own beside
+the main one (`--demo-shot` captures the main window only).
 Use `--demo-page chat-menu` to preview the compact chat context menu,
 `--demo-page archive-failed` to simulate a failed archive request while
 keeping the chat open and showing the retry error,

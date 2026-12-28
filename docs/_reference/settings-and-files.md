@@ -372,7 +372,7 @@ hints under the message box** in the Keyboard shortcuts dialog brings it back),
 **Also save to your phone's contacts** where you add or rename a contact, voice
 playback speed, and the chat list and search pane widths.
 
-ZapFast also remembers the window's size, position, and maximized state in
+ZapFast also remembers the main window's size, position, and maximized state in
 `settings.json`, including when reopening from the tray or a notification. The
 window opens at the same size whatever the interface's zoom. On Wayland the
 compositor controls placement, so ZapFast keeps the size without choosing the

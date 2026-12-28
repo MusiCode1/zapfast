@@ -123,6 +123,20 @@ protocol. These notes are for coding agents and new contributors.
   keyring key before moving it, and moves SQLite side files before their
   database. Removing an account deletes its folders after its backend has
   stopped, then its keyring entry.
+- Chats can have windows of their own (`src/app/windows.rs`; the rules that
+  decide are pure functions in `windows/policy.rs`). One window at a time is
+  in place: `App::in_window` swaps `App::window`, `App::active` and
+  `App::actions`, so views and actions never ask which window they are in,
+  only `App::in_chat_window()` for what a chat's window leaves out. Pages,
+  calls, settings and account-wide dialogs belong to the main window
+  (`policy::Route`), and a chat is open in one window at a time. Each window
+  has its own `egui::Context::data`, swapped with the chat's, so widget ids
+  need no window in them; what every window shares, such as textures, and the
+  frame's number come from `src/shared.rs`, never from `ctx`.
+  They are immediate viewports of eframe's window, which must outlive them:
+  `windows/root.rs` hides it when the main window closes first, and on
+  Wayland, which cannot hide one, makes every window again with a chat in
+  eframe's. Tests drive all of it through `Desk` in `windows/tests.rs`.
 - `src/archive.rs` is the SQLite store of chats, messages, contacts, and
   privacy-id mappings. The phone sends recent history at link time and can
   supply older history on request, but recovery is not guaranteed. Preserve
