@@ -1188,7 +1188,7 @@ fn a_window_made_again_is_at_the_same_message() {
                 let mut row = message(chat, &format!("{index}"), &format!("Line {index}"));
                 row.timestamp -= 300 - index;
                 // Rows of every height, which only drawing them tells.
-                row.content = Content::text(&"word ".repeat(1 + index as usize % 90));
+                row.content = Content::text("word ".repeat(1 + index as usize % 90));
                 row
             })
             .collect();

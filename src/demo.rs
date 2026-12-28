@@ -12542,6 +12542,33 @@ mod tests {
     }
 
     #[test]
+    fn the_chat_windows_page_opens_two_chats_beside_the_main_window() {
+        let shown = std::rc::Rc::new(std::cell::RefCell::new(std::collections::BTreeSet::new()));
+        let mut app = app();
+        let ctx = egui::Context::default();
+        let seen = std::rc::Rc::clone(&shown);
+        crate::shared::headless_windows(
+            &ctx,
+            |_| egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(480.0, 720.0),
+                )),
+                ..Default::default()
+            },
+            move |_, window, _| {
+                seen.borrow_mut().extend(window.title.clone());
+            },
+        );
+        app.attach(&ctx);
+        apply_flags(&mut app, Some("chat-windows"));
+        render(&mut app, &ctx);
+        let titles: Vec<String> = shown.borrow().iter().cloned().collect();
+        assert_eq!(titles, [SAMPLES[4].name, SAMPLES[2].name]);
+        assert_eq!(app.window.open_chat.as_deref(), Some(SAMPLES[0].id));
+    }
+
+    #[test]
     /// Checks all synthetic demo surfaces fit their tested window sizes and themes.
     fn every_surface_lays_out() {
         let mut app = app();
@@ -12736,7 +12763,6 @@ mod tests {
             "communities,light",
             "communities-list",
             "communities-chat",
-            "chat-windows",
             "communities-pinned",
             "communities-pinned,light",
             "community-badges",
