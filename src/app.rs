@@ -8961,7 +8961,10 @@ impl App {
             match pending.step(maximized, ctx.cumulative_frame_nr() > 0, Instant::now()) {
                 MaximizeStep::Done => self.pending_maximize = None,
                 MaximizeStep::Ask => {
-                    ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Maximized(true));
+                    ctx.send_viewport_cmd_to(
+                        egui::ViewportId::ROOT,
+                        egui::ViewportCommand::Maximized(true),
+                    );
                     ctx.request_repaint_after(PendingMaximize::RETRY);
                     return;
                 }
@@ -12046,7 +12049,10 @@ impl App {
                     // the shell opens the next one at once.
                     if cfg!(any(windows, target_os = "linux")) && !self.window_hidden {
                         self.reopen = true;
-                        ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Close);
+                        ctx.send_viewport_cmd_to(
+                            egui::ViewportId::ROOT,
+                            egui::ViewportCommand::Close,
+                        );
                     }
                 }
             }
@@ -12528,7 +12534,10 @@ impl App {
                     self.window_activation.take();
                     // Focus alone leaves a minimized window where it is on
                     // Windows, so restore it first.
-                    ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Minimized(false));
+                    ctx.send_viewport_cmd_to(
+                        egui::ViewportId::ROOT,
+                        egui::ViewportCommand::Minimized(false),
+                    );
                     ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Focus);
                 }
             }

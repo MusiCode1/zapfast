@@ -165,7 +165,9 @@ fn image_texture_id() -> egui::Id {
 /// texture; a window that finds them gone asks for another decode and has
 /// none until it lands.
 fn image_texture(ctx: &egui::Context, ready: &Ready) -> Option<TextureHandle> {
-    let cached = crate::shared::data(ctx, |data| data.get_temp::<ImageTexture>(image_texture_id()));
+    let cached = crate::shared::data(ctx, |data| {
+        data.get_temp::<ImageTexture>(image_texture_id())
+    });
     if let Some(cached) = cached.filter(|cached| cached.generation == ready.generation) {
         return Some(cached.texture);
     }
@@ -210,7 +212,9 @@ pub fn forget_image(ctx: &egui::Context) {
 /// telling them apart in painted shapes.
 #[cfg(test)]
 pub(crate) fn texture_ids(ctx: &egui::Context) -> (Option<egui::TextureId>, egui::TextureId) {
-    let image = crate::shared::data(ctx, |data| data.get_temp::<ImageTexture>(image_texture_id()));
+    let image = crate::shared::data(ctx, |data| {
+        data.get_temp::<ImageTexture>(image_texture_id())
+    });
     let doodles = texture(ctx).expect("the doodle tile renders");
     (image.map(|image| image.texture.id()), doodles.id())
 }
@@ -778,8 +782,10 @@ mod tests {
     }
 
     fn texture_generation(ctx: &egui::Context) -> u64 {
-        crate::shared::data(ctx, |data| data.get_temp::<ImageTexture>(image_texture_id()))
-            .expect("a texture")
-            .generation
+        crate::shared::data(ctx, |data| {
+            data.get_temp::<ImageTexture>(image_texture_id())
+        })
+        .expect("a texture")
+        .generation
     }
 }
