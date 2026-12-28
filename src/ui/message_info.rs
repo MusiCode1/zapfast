@@ -96,7 +96,7 @@ fn receipts(app: &mut App, ui: &mut egui::Ui, chat: &str, id: &str, message: &Me
         return;
     }
     let Some(receipts) = app
-        .message_receipts
+        .window.message_receipts
         .clone()
         .filter(|receipts| receipts.chat == chat && receipts.message == id)
     else {

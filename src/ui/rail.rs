@@ -110,18 +110,18 @@ pub enum Destination {
 impl Destination {
     /// Whether the window shows this destination now: its icon is lit.
     pub fn lit(self, app: &App) -> bool {
-        let every = app.page == Page::Chats && app.show_all_unread;
-        let chats = app.page == Page::Chats && !app.show_starred && !every;
+        let every = app.window.page == Page::Chats && app.show_all_unread;
+        let chats = app.window.page == Page::Chats && !app.show_starred && !every;
         match self {
             Self::Chats => chats && !app.show_archived && !app.locked_folder_open(),
-            Self::Calls => app.page == Page::Calls,
-            Self::Updates => app.page == Page::Updates,
-            Self::Communities => app.page == Page::Communities,
+            Self::Calls => app.window.page == Page::Calls,
+            Self::Updates => app.window.page == Page::Updates,
+            Self::Communities => app.window.page == Page::Communities,
             Self::AllUnread => every,
-            Self::Starred => app.page == Page::Chats && app.show_starred && !every,
+            Self::Starred => app.window.page == Page::Chats && app.show_starred && !every,
             Self::Archived => chats && app.show_archived,
             Self::Locked => chats && app.locked_folder_open(),
-            Self::Settings => matches!(app.page, Page::Settings | Page::Wallpaper),
+            Self::Settings => matches!(app.window.page, Page::Settings | Page::Wallpaper),
         }
     }
 
@@ -146,7 +146,7 @@ impl Destination {
             actions.push(Action::ShowAllUnread(false));
         }
         let to_chats = |actions: &mut Vec<Action>| {
-            if app.page != Page::Chats {
+            if app.window.page != Page::Chats {
                 actions.push(Action::Open(Page::Chats));
             }
             if app.show_starred {
@@ -164,17 +164,17 @@ impl Destination {
                 }
             }
             Self::Calls => {
-                if app.page != Page::Calls {
+                if app.window.page != Page::Calls {
                     actions.push(Action::Open(Page::Calls));
                 }
             }
             Self::Updates => {
-                if app.page != Page::Updates {
+                if app.window.page != Page::Updates {
                     actions.push(Action::Open(Page::Updates));
                 }
             }
             Self::Communities => {
-                if app.page != Page::Communities {
+                if app.window.page != Page::Communities {
                     actions.push(Action::Open(Page::Communities));
                 }
             }
@@ -184,7 +184,7 @@ impl Destination {
                 }
             }
             Self::Starred => {
-                if app.page != Page::Chats {
+                if app.window.page != Page::Chats {
                     actions.push(Action::Open(Page::Chats));
                 }
                 if !app.show_starred {
@@ -598,16 +598,16 @@ mod tests {
         app.show_archived = false;
         app.show_starred = true;
         assert_eq!(lit(&app), [Destination::Starred]);
-        app.page = Page::Calls;
+        app.window.page = Page::Calls;
         assert_eq!(lit(&app), [Destination::Calls]);
-        app.page = Page::Wallpaper;
+        app.window.page = Page::Wallpaper;
         assert_eq!(lit(&app), [Destination::Settings]);
     }
 
     #[test]
     fn calls_and_starred_are_left_through_chats_not_toggled() {
         let (_root, mut app) = app();
-        app.page = Page::Calls;
+        app.window.page = Page::Calls;
         assert!(
             Destination::Calls.actions(&app).is_empty(),
             "Calls is not a toggle"
@@ -620,7 +620,7 @@ mod tests {
             Destination::Starred.actions(&app).as_slice(),
             [Action::Open(Page::Chats), Action::ToggleStarred]
         ));
-        app.page = Page::Chats;
+        app.window.page = Page::Chats;
         app.show_starred = true;
         assert!(Destination::Starred.actions(&app).is_empty());
         assert!(matches!(

@@ -36,7 +36,7 @@ pub fn send(app: &mut App, ui: &mut egui::Ui, chat: &str) {
     ui.add_space(8.0);
     let hint = crate::i18n::gettext(app.locale, "Paste a map link or coordinates");
     ui.add(
-        super::widgets::one_line(&mut app.location_draft)
+        super::widgets::one_line(&mut app.window.location_draft)
             .id_salt("send-location")
             .bidi_hint_text(ui, hint.as_ref(), theme::regular(14.0))
             .char_limit(2048)
@@ -47,7 +47,7 @@ pub fn send(app: &mut App, ui: &mut egui::Ui, chat: &str) {
     ui.add_space(6.0);
     // The spot is read again here and shown before it is sent: a pair read the
     // wrong way round is visible in this dialog, not in someone else's chat.
-    let here = geo::spot(&app.location_draft);
+    let here = geo::spot(&app.window.location_draft);
     match here {
         Some(here) => {
             theme::text(ui, here.text(), theme::regular(13.0), palette.text);
@@ -56,10 +56,10 @@ pub fn send(app: &mut App, ui: &mut egui::Ui, chat: &str) {
                 app.actions.push(Action::OpenUrl(geo::map_url(here)));
             }
         }
-        None if app.location_draft.trim().is_empty() => {}
+        None if app.window.location_draft.trim().is_empty() => {}
         // A short link names its spot only on the server it redirects
         // through, and ZapFast asks no server, so it asks for the full link.
-        None if geo::is_short_link(&app.location_draft) => {
+        None if geo::is_short_link(&app.window.location_draft) => {
             theme::text(
                 ui,
                 crate::i18n::gettext(
@@ -94,7 +94,7 @@ pub fn send(app: &mut App, ui: &mut egui::Ui, chat: &str) {
                     chat: chat.to_owned(),
                     latitude: here.latitude,
                     longitude: here.longitude,
-                    quoting: app.reply_to.clone(),
+                    quoting: app.window.reply_to.clone(),
                 });
             }
         });

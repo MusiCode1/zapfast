@@ -103,11 +103,11 @@ impl Placement {
 /// Draws the editor over the whole window and records whatever its controls
 /// asked for. The staged picture is left alone until the edit is kept.
 pub fn show(app: &mut App, ctx: &egui::Context) {
-    let Some(mut edit) = app.picture_edit.take() else {
-        app.picture_marks = Default::default();
+    let Some(mut edit) = app.window.picture_edit.take() else {
+        app.window.picture_marks = Default::default();
         return;
     };
-    let mut marks_layers = std::mem::take(&mut app.picture_marks);
+    let mut marks_layers = std::mem::take(&mut app.window.picture_marks);
     let palette = app.palette;
     let locale = app.locale;
     let rtl = locale.rtl();
@@ -323,8 +323,8 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
         Some(Change::Redo) => edit.redo(),
         None => {}
     }
-    app.picture_edit = Some(edit);
-    app.picture_marks = marks_layers;
+    app.window.picture_edit = Some(edit);
+    app.window.picture_marks = marks_layers;
     app.picture_brush = brush;
     app.actions.extend(actions);
 }
@@ -822,7 +822,7 @@ fn pasted_texture(
         && let Some(Pending::Picture {
             texture: Some(handle),
             ..
-        }) = app.pending.get(at).map(|staged| &staged.item)
+        }) = app.window.pending.get(at).map(|staged| &staged.item)
     {
         return Some(handle.clone());
     }
@@ -830,7 +830,7 @@ fn pasted_texture(
         return None;
     };
     let key = std::sync::Arc::as_ptr(rgba) as usize;
-    if let Some((cached, handle)) = &app.picture_texture
+    if let Some((cached, handle)) = &app.window.picture_texture
         && *cached == key
     {
         return Some(handle.clone());
@@ -841,7 +841,7 @@ fn pasted_texture(
         image,
         egui::TextureOptions::LINEAR,
     );
-    app.picture_texture = Some((key, handle.clone()));
+    app.window.picture_texture = Some((key, handle.clone()));
     Some(handle)
 }
 
@@ -1135,7 +1135,7 @@ mod tests {
             200,
         )
         .turned(true);
-        app.picture_edit = Some(edit.clone());
+        app.window.picture_edit = Some(edit.clone());
         let ctx = egui::Context::default();
         app.attach(&ctx);
         let picture = frame(&mut app, &ctx, Vec::new());
@@ -1151,7 +1151,7 @@ mod tests {
         );
         frame(&mut app, &ctx, vec![egui::Event::PointerMoved(end)]);
         frame(&mut app, &ctx, vec![button(end, false)]);
-        let marks = app.picture_edit.as_ref().unwrap().marks.clone();
+        let marks = app.window.picture_edit.as_ref().unwrap().marks.clone();
         let [Mark::Pen { points, .. }] = marks.as_slice() else {
             panic!("one pen line, got {marks:?}");
         };
@@ -1163,7 +1163,7 @@ mod tests {
         frame(&mut app, &ctx, vec![egui::Event::PointerMoved(at)]);
         frame(&mut app, &ctx, vec![button(at, true)]);
         frame(&mut app, &ctx, vec![button(at, false)]);
-        let marks = &app.picture_edit.as_ref().unwrap().marks;
+        let marks = &app.window.picture_edit.as_ref().unwrap().marks;
         assert!(
             matches!(marks.get(1), Some(Mark::Pen { points, .. }) if points.len() == 1 && near(points[0], dot)),
             "a click leaves a dot, got {marks:?}"
@@ -1171,7 +1171,7 @@ mod tests {
         // A quick click, and a last move that comes with the release.
         frame(&mut app, &ctx, vec![button(at, true), button(at, false)]);
         frame(&mut app, &ctx, Vec::new());
-        let marks = &app.picture_edit.as_ref().unwrap().marks;
+        let marks = &app.window.picture_edit.as_ref().unwrap().marks;
         assert!(
             matches!(marks.as_slice(), [_, _, Mark::Pen { points, .. }] if near(points[0], dot)),
             "a click within one frame leaves one dot, got {marks:?}"
@@ -1184,7 +1184,7 @@ mod tests {
             &ctx,
             vec![egui::Event::PointerMoved(end), button(end, false)],
         );
-        let marks = &app.picture_edit.as_ref().unwrap().marks;
+        let marks = &app.window.picture_edit.as_ref().unwrap().marks;
         assert!(
             matches!(marks.last(), Some(Mark::Arrow { from: a, to: b, .. }) if near(*a, from) && near(*b, to)),
             "the arrow reaches where the button went up, got {marks:?}"
@@ -1214,7 +1214,7 @@ mod tests {
         let path = root.path().join("screenshot.png");
         let read = crate::backend::picture_edit::inspect(solid([255, 0, 0])).unwrap();
         std::fs::write(&path, solid([0, 0, 255])).unwrap();
-        app.picture_edit = Some(PictureEdit::of_file(0, path, read));
+        app.window.picture_edit = Some(PictureEdit::of_file(0, path, read));
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
         let shown = loop {
             let mut output = ctx.run_ui(
@@ -1259,7 +1259,7 @@ mod tests {
             400,
             200,
         );
-        app.picture_edit = Some(edit.clone());
+        app.window.picture_edit = Some(edit.clone());
         let ctx = egui::Context::default();
         app.attach(&ctx);
         let picture = frame(&mut app, &ctx, Vec::new());
@@ -1294,7 +1294,7 @@ mod tests {
             PictureTool::Crop,
             "Tab and Enter picked the crop"
         );
-        let edit = app.picture_edit.as_ref().unwrap();
+        let edit = app.window.picture_edit.as_ref().unwrap();
         assert!(edit.drawing.is_none(), "no line is left half drawn");
         assert!(
             matches!(edit.marks.as_slice(), [Mark::Pen { .. }]),

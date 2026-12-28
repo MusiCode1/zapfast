@@ -43,7 +43,7 @@ pub fn dir(app: &App) -> std::path::PathBuf {
 /// and back out, in place of the one shared sticker.
 pub fn animate_gifs(app: &mut App) {
     let dir = dir(app);
-    for (index, gif) in app.gif_results.iter_mut().enumerate() {
+    for (index, gif) in app.window.gif_results.iter_mut().enumerate() {
         let path = dir.join(format!("reaction-{index}.gif"));
         let made = path.is_file()
             || gif
@@ -116,9 +116,9 @@ pub fn populate(app: &mut App) -> Result<()> {
         })
         .collect();
     app.settings.giphy_key = "offline-demo".into();
-    app.gif_results = gifs;
-    app.gif_pending = false;
-    app.gif_error = None;
+    app.window.gif_results = gifs;
+    app.window.gif_pending = false;
+    app.window.gif_error = None;
     app.stickers_saved = stickers[..3].to_vec();
     app.stickers = stickers.clone();
     app.sticker_packs = vec![StickerPack {

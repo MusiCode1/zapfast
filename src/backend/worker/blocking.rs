@@ -295,7 +295,7 @@ mod tests {
             chat.locked = true;
             app.chats = vec![chat];
             app.blocklist = worker.blocklist.clone();
-            app.dialog = Some(crate::model::Dialog::ConfirmBlock {
+            app.window.dialog = Some(crate::model::Dialog::ConfirmBlock {
                 chat: lid.into(),
                 blocked: !blocked,
                 from_list: blocked,
@@ -317,7 +317,7 @@ mod tests {
                         "lost lock for {id}"
                     );
                 }
-                if let Some(crate::model::Dialog::ConfirmBlock { chat, .. }) = &app.dialog {
+                if let Some(crate::model::Dialog::ConfirmBlock { chat, .. }) = &app.window.dialog {
                     assert!(
                         app.chat(chat).is_some_and(|chat| chat.locked),
                         "lost confirmation lock"
@@ -327,7 +327,7 @@ mod tests {
             assert_eq!(app.blocklist.contains(PEER), blocked);
             assert!(!app.blocklist.contains(lid));
             assert!(
-                matches!(app.dialog, Some(crate::model::Dialog::ConfirmBlock { chat, .. }) if chat == PEER)
+                matches!(app.window.dialog, Some(crate::model::Dialog::ConfirmBlock { chat, .. }) if chat == PEER)
             );
         }
     }

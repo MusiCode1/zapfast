@@ -14,13 +14,13 @@ const TILE: f32 = 56.0;
 
 /// Keep each chat and account's file selection independent.
 fn selection_key(app: &App) -> egui::Id {
-    egui::Id::unique(("attachment-review", &app.account().id, &app.open_chat))
+    egui::Id::unique(("attachment-review", &app.account().id, &app.window.open_chat))
 }
 
 /// Resolve the selected attachment by identity after additions and removals.
 fn selected(app: &App, ctx: &egui::Context) -> usize {
     let id = ctx.data(|data| data.get_temp::<u64>(selection_key(app)));
-    app.pending
+    app.window.pending
         .iter()
         .position(|item| Some(item.id) == id)
         .unwrap_or(0)
@@ -127,7 +127,7 @@ pub fn bar(app: &mut App, ui: &mut egui::Ui) -> bool {
                             .auto_shrink([false, false])
                             .show(ui, |ui| {
                                 ui.with_layout(Layout::left_to_right(Align::Min), |ui| {
-                                    for (index, item) in app.pending.iter_mut().enumerate() {
+                                    for (index, item) in app.window.pending.iter_mut().enumerate() {
                                         let (clicked, removed) = tile(
                                             ui,
                                             &palette,
@@ -294,7 +294,7 @@ fn tile(
 pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let palette = app.palette;
     let selected = selected(app, ui.ctx());
-    let Some(item) = app.pending.get_mut(selected) else {
+    let Some(item) = app.window.pending.get_mut(selected) else {
         return;
     };
     let target = item.id;

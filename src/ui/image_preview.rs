@@ -47,7 +47,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
     // repaint is megabytes of bytes nobody reads. The preview holds two ids and
     // two strings, and it is moved the same way so the drawing functions can
     // borrow it mutably while `app` is borrowed too.
-    let Some(mut preview) = app.image_preview.take() else {
+    let Some(mut preview) = app.window.image_preview.take() else {
         // Nothing on screen: the strip centres on the current item again the
         // next time the viewer opens, whatever it was left on.
         ctx.data_mut(|data| {
@@ -55,7 +55,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
         });
         return;
     };
-    let album = std::mem::take(&mut app.viewer_media);
+    let album = std::mem::take(&mut app.window.viewer_media);
     let palette = app.palette;
     // The album the viewer browses, and where this picture sits in it.
     let position = preview.position(&album);
@@ -230,8 +230,8 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
     if response.should_close() || backdrop_clicked {
         actions.push(Action::CloseImagePreview);
     }
-    app.image_preview = Some(preview);
-    app.viewer_media = album;
+    app.window.image_preview = Some(preview);
+    app.window.viewer_media = album;
     app.actions.extend(actions);
 }
 
@@ -1123,7 +1123,7 @@ fn still(
     let Some(path) = path else {
         preview.clear_held_photo();
         let idle = crate::model::MediaState::Idle;
-        let state = app.viewer_media_state.get(message).unwrap_or(&idle);
+        let state = app.window.viewer_media_state.get(message).unwrap_or(&idle);
         pending(
             app, ui, thumbnail, video, message, chat, stage, state, actions,
         );
@@ -1145,7 +1145,7 @@ fn still(
             }
             let size = display_size(texture.size, canvas, preview.is_fit(), preview.zoom());
             let scroll_id = ui.make_persistent_id(egui::IdSalt::new("image-preview-scroll"));
-            let trackpad = app.scrolling.from_trackpad();
+            let trackpad = app.window.scrolling.from_trackpad();
             // Read before the scroll area, which would otherwise take the
             // wheel. The zoom lands on the preview the viewer will put back,
             // so the next frame lays out the new size.
@@ -1462,10 +1462,10 @@ fn video(
         .on_hover_cursor(egui::CursorIcon::PointingHand);
     let downloading = path.is_none()
         && matches!(
-            app.viewer_media_state.get(message),
+            app.window.viewer_media_state.get(message),
             Some(crate::model::MediaState::Downloading)
         );
-    let failed = match (path, app.viewer_media_state.get(message)) {
+    let failed = match (path, app.window.viewer_media_state.get(message)) {
         (None, Some(crate::model::MediaState::Failed(error))) => Some(error.as_str()),
         _ => None,
     };
@@ -2062,7 +2062,7 @@ const STICKER_VIEW_SIDE: f32 = 300.0;
 /// Shows a sticker on a square card over the chat. A click on the sticker,
 /// the backdrop, or Escape closes it.
 pub fn show_sticker(app: &mut App, ctx: &egui::Context) {
-    let Some(preview) = app.sticker_view.clone() else {
+    let Some(preview) = app.window.sticker_view.clone() else {
         return;
     };
     let palette = app.palette;
@@ -2165,7 +2165,7 @@ pub fn show_sticker(app: &mut App, ctx: &egui::Context) {
 
 /// The speaker over an audio sticker's large view, as on its bubble.
 fn sticker_sound_badge(ui: &mut egui::Ui, app: &mut App, message: &str, rect: egui::Rect) {
-    let Some(chat) = app.open_chat.clone() else {
+    let Some(chat) = app.window.open_chat.clone() else {
         return;
     };
     let Some(audio) = app
@@ -3427,7 +3427,7 @@ mod tests {
             hold_uri: target_uri,
         }));
 
-        app.image_preview = Some(PreviewState::new(
+        app.window.image_preview = Some(PreviewState::new(
             Some(target.clone()),
             "chat".into(),
             "m1".into(),
@@ -3665,7 +3665,7 @@ mod tests {
         image::RgbImage::from_pixel(64, 48, image::Rgb([80, 120, 160]))
             .save(&photo)
             .unwrap();
-        app.image_preview = Some(PreviewState::new(Some(photo), String::new(), "m1".into()));
+        app.window.image_preview = Some(PreviewState::new(Some(photo), String::new(), "m1".into()));
 
         let ctx = egui::Context::default();
         ctx.enable_accesskit();

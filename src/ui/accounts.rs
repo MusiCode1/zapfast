@@ -72,8 +72,8 @@ pub fn avatar_button(app: &mut App, ui: &mut egui::Ui, size: f32) -> egui::Respo
 fn wheel_step(app: &App, ui: &egui::Ui, response: &egui::Response) -> Option<i8> {
     if !app.has_several_accounts()
         || !response.hovered()
-        || app.scrolling.from_trackpad()
-        || app.scroll_route.busy()
+        || app.window.scrolling.from_trackpad()
+        || app.window.scroll_route.busy()
     {
         return None;
     }

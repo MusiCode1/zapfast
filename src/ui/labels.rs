@@ -255,7 +255,7 @@ pub fn manager(app: &mut App, ui: &mut egui::Ui, palette: &Palette) {
             let hint = gettext(locale, "New label");
             let field = ui
                 .add(
-                    widgets::one_line(&mut app.label_name)
+                    widgets::one_line(&mut app.window.label_name)
                         .id(name_field_id())
                         .bidi_hint_text(ui, &*hint, theme::regular(14.0))
                         .char_limit(crate::archive::NAME_LIMIT)
@@ -267,7 +267,7 @@ pub fn manager(app: &mut App, ui: &mut egui::Ui, palette: &Palette) {
                 create(app);
             }
             swatches(app, ui, palette);
-            if !app.label_name.trim().is_empty()
+            if !app.window.label_name.trim().is_empty()
                 && theme::soft_button(
                     ui,
                     palette,
@@ -318,11 +318,11 @@ pub fn manager(app: &mut App, ui: &mut egui::Ui, palette: &Palette) {
         ui.ctx()
             .data_mut(|data| data.insert_temp(label_row_id(&label.id), rect));
         let editing = app
-            .label_editing
+            .window.label_editing
             .as_ref()
             .is_some_and(|(id, _)| id == &label.id);
         if editing {
-            let mut draft = app.label_editing.take().expect("editing a label");
+            let mut draft = app.window.label_editing.take().expect("editing a label");
             let field = ui.put(
                 Rect::from_min_size(rect.left_center() + vec2(0.0, -12.0), vec2(180.0, 24.0)),
                 widgets::one_line(&mut draft.1)
@@ -350,14 +350,14 @@ pub fn manager(app: &mut App, ui: &mut egui::Ui, palette: &Palette) {
             if swatch.clicked() {
                 // A new colour keeps the row open, with what is typed so far.
                 save = Some((label.id.clone(), name, next_color(&label.color_hex)));
-                app.label_editing = Some(draft);
+                app.window.label_editing = Some(draft);
             } else if field.lost_focus() {
                 // Enter saves; Escape or a click elsewhere keeps the old name.
                 if ui.input(|input| input.key_pressed(egui::Key::Enter)) {
                     save = Some((label.id.clone(), name, label.color_hex.clone()));
                 }
             } else {
-                app.label_editing = Some(draft);
+                app.window.label_editing = Some(draft);
             }
             continue;
         }
@@ -417,7 +417,7 @@ pub fn manager(app: &mut App, ui: &mut egui::Ui, palette: &Palette) {
             },
         );
         if edit.clicked() {
-            app.label_editing = Some((label.id.clone(), label.name.clone()));
+            app.window.label_editing = Some((label.id.clone(), label.name.clone()));
             ui.memory_mut(|memory| memory.request_focus(rename_field_id(&label.id)));
         }
         edit.bidi_hover_text(rename.as_ref());
@@ -463,11 +463,11 @@ fn rename_field_id(id: &str) -> egui::Id {
 
 /// Sends the label the create row describes.
 fn create(app: &mut App) {
-    let name = app.label_name.trim().to_owned();
+    let name = app.window.label_name.trim().to_owned();
     if name.is_empty() {
         return;
     }
-    let color_hex = app.label_color.clone();
+    let color_hex = app.window.label_color.clone();
     app.actions.push(Action::CreateLabel { name, color_hex });
 }
 
@@ -488,7 +488,7 @@ fn swatches(app: &mut App, ui: &mut egui::Ui, palette: &Palette) {
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing = vec2(3.0, 3.0);
         for hex in PRESET_COLORS {
-            let selected = app.label_color.eq_ignore_ascii_case(hex);
+            let selected = app.window.label_color.eq_ignore_ascii_case(hex);
             let (rect, response) = ui.allocate_exact_size(vec2(18.0, 18.0), Sense::click());
             response.widget_info(|| {
                 egui::WidgetInfo::selected(
@@ -512,7 +512,7 @@ fn swatches(app: &mut App, ui: &mut egui::Ui, palette: &Palette) {
                 );
             }
             if response.clicked() {
-                app.label_color = hex.to_owned();
+                app.window.label_color = hex.to_owned();
             }
         }
     });

@@ -51,7 +51,7 @@ fn main() {
     });
     // Headless contexts apply font-atlas updates themselves.
     output.textures_delta.clear();
-    assert_eq!(app.page, Page::Settings, "Settings… opens Settings");
+    assert_eq!(app.window.page, Page::Settings, "Settings… opens Settings");
     println!("macos_menu: Settings… opens Settings");
 }
 

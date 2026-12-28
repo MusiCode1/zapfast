@@ -865,7 +865,7 @@ mod tests {
             crate::paths::AppDirs::under(directory.path()),
             crate::settings::Settings::default(),
         );
-        app.page = crate::model::Page::Calls;
+        app.window.page = crate::model::Page::Calls;
         app.call_log = vec![
             call(ADA, "1", false, 60, CallStatus::Missed),
             call(GRACE, "2", true, 30, CallStatus::Answered),

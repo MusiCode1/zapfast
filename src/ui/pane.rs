@@ -256,7 +256,7 @@ fn search(app: &mut App, ui: &mut egui::Ui, overlay: bool) {
                     ui,
                     Icon::Calendar,
                     18.0,
-                    if app.chat_search_day.is_some() || app.chat_search_calendar {
+                    if app.window.chat_search_day.is_some() || app.window.chat_search_calendar {
                         palette.accent
                     } else {
                         palette.secondary
@@ -267,14 +267,14 @@ fn search(app: &mut App, ui: &mut egui::Ui, overlay: bool) {
                 .tab_stop(Stop::ChatSearchDate);
                 calendar_button = calendar.rect;
                 if calendar.clicked() {
-                    app.chat_search_calendar = !app.chat_search_calendar;
-                    if app.chat_search_calendar {
-                        app.chat_search_month = app.chat_search_day.unwrap_or_else(util::today);
+                    app.window.chat_search_calendar = !app.window.chat_search_calendar;
+                    if app.window.chat_search_calendar {
+                        app.window.chat_search_month = app.window.chat_search_day.unwrap_or_else(util::today);
                     }
                 }
                 ui.add_space(6.0);
                 let width = ui.available_width();
-                let mut text = app.chat_search.clone();
+                let mut text = app.window.chat_search.clone();
                 let response = widgets::search_field(
                     ui,
                     app.locale,
@@ -285,20 +285,20 @@ fn search(app: &mut App, ui: &mut egui::Ui, overlay: bool) {
                     width,
                 )
                 .tab_stop(Stop::ChatSearchField);
-                if text != app.chat_search {
+                if text != app.window.chat_search {
                     app.actions.push(Action::ChatSearch(text));
                 }
-                if app.focus_chat_search {
-                    app.focus_chat_search = false;
+                if app.window.focus_chat_search {
+                    app.window.focus_chat_search = false;
                     response.request_focus();
                 }
             });
-            if let Some(day) = app.chat_search_day {
+            if let Some(day) = app.window.chat_search_day {
                 ui.add_space(8.0);
                 day_chip(app, ui, &palette, day);
             }
         });
-    if app.chat_search_calendar {
+    if app.window.chat_search_calendar {
         calendar_popup(app, ui, &palette, calendar_button);
     }
     ui.painter().hline(
@@ -306,7 +306,7 @@ fn search(app: &mut App, ui: &mut egui::Ui, overlay: bool) {
         ui.cursor().top(),
         Stroke::new(1.0, palette.outline),
     );
-    if app.chat_search.trim().is_empty() && app.chat_search_day.is_none() {
+    if app.window.chat_search.trim().is_empty() && app.window.chat_search_day.is_none() {
         ui.add_space(24.0);
         ui.vertical_centered(|ui| {
             // The whole sentence is translated, with the chat's name filled
@@ -330,8 +330,8 @@ fn search(app: &mut App, ui: &mut egui::Ui, overlay: bool) {
         });
         return;
     }
-    if app.chat_search_hits.is_empty() {
-        if app.chat_search_pending {
+    if app.window.chat_search_hits.is_empty() {
+        if app.window.chat_search_pending {
             ui.add_space(32.0);
             ui.vertical_centered(|ui| theme::spinner(ui, 22.0, palette.secondary));
         } else {
@@ -346,20 +346,20 @@ fn search(app: &mut App, ui: &mut egui::Ui, overlay: bool) {
         return;
     }
     // Taken for the frame rather than cloned: the rows only push actions.
-    let hits = std::mem::take(&mut app.chat_search_hits);
-    let query = app.chat_search.trim().to_owned();
+    let hits = std::mem::take(&mut app.window.chat_search_hits);
+    let query = app.window.chat_search.trim().to_owned();
     egui::ScrollArea::vertical()
         .id_salt("chat-search-hits")
         .auto_shrink([false, false])
         .show(ui, |ui| {
             for (index, hit) in hits.iter().enumerate() {
-                let selected = app.chat_search_selected == Some(index);
+                let selected = app.window.chat_search_selected == Some(index);
                 if hit_row(app, ui, hit, &query, selected, scroll_to == Some(index)) {
-                    app.chat_search_selected = Some(index);
+                    app.window.chat_search_selected = Some(index);
                     picked = true;
                 }
             }
-            if app.chat_search_truncated {
+            if app.window.chat_search_truncated {
                 // The list is capped, so say so rather than dropping the rest
                 // without a word.
                 ui.add_space(10.0);
@@ -399,12 +399,12 @@ fn search(app: &mut App, ui: &mut egui::Ui, overlay: bool) {
             }
             ui.add_space(8.0);
         });
-    app.chat_search_hits = hits;
+    app.window.chat_search_hits = hits;
     if picked && overlay {
         // Folded, not closed: the query, day and results wait for the
         // header's Search or Ctrl+F.
-        app.chat_search_open = false;
-        app.chat_search_calendar = false;
+        app.window.chat_search_open = false;
+        app.window.chat_search_calendar = false;
     }
 }
 
@@ -413,7 +413,7 @@ fn search(app: &mut App, ui: &mut egui::Ui, overlay: bool) {
 /// into view, and whether one was opened.
 fn keyboard(app: &mut App, ui: &egui::Ui) -> (Option<usize>, bool) {
     let focused = ui.memory(|memory| memory.has_focus(field_id()));
-    if !focused || app.chat_search_calendar {
+    if !focused || app.window.chat_search_calendar {
         return (None, false);
     }
     // Taken before the field sees them: a single-line field would give up
@@ -425,11 +425,11 @@ fn keyboard(app: &mut App, ui: &egui::Ui) -> (Option<usize>, bool) {
             input.consume_key(Modifiers::NONE, Key::Enter),
         )
     });
-    let count = app.chat_search_hits.len();
+    let count = app.window.chat_search_hits.len();
     if count == 0 {
         return (None, false);
     }
-    let before = app.chat_search_selected;
+    let before = app.window.chat_search_selected;
     let mut selected = before;
     if down {
         selected = Some(selected.map_or(0, |index| (index + 1).min(count - 1)));
@@ -440,13 +440,13 @@ fn keyboard(app: &mut App, ui: &egui::Ui) -> (Option<usize>, bool) {
     if enter {
         let index = selected.unwrap_or(0).min(count - 1);
         selected = Some(index);
-        let hit = &app.chat_search_hits[index];
+        let hit = &app.window.chat_search_hits[index];
         app.actions.push(Action::OpenMessage {
             chat: hit.chat.clone(),
             message: hit.id.clone(),
         });
     }
-    app.chat_search_selected = selected;
+    app.window.chat_search_selected = selected;
     (selected.filter(|_| selected != before), enter)
 }
 
@@ -468,8 +468,8 @@ fn day_chip(app: &mut App, ui: &mut egui::Ui, palette: &Palette, day: Date) {
             .on_hover_cursor(egui::CursorIcon::PointingHand)
             .clicked()
         {
-            app.chat_search_month = day;
-            app.chat_search_calendar = true;
+            app.window.chat_search_month = day;
+            app.window.chat_search_calendar = true;
         }
         let clear = crate::i18n::gettext(app.locale, "Clear the day filter");
         if theme::icon_button(ui, Icon::X, 14.0, palette.secondary, palette.text, &clear)
@@ -514,12 +514,12 @@ fn calendar_popup(app: &mut App, ui: &egui::Ui, palette: &Palette, button: Rect)
                 .is_some_and(|pos| !popup.contains(pos) && !button.contains(pos))
     });
     if clicked_outside {
-        app.chat_search_calendar = false;
+        app.window.chat_search_calendar = false;
     }
 }
 
 fn month_header(app: &mut App, ui: &mut egui::Ui, palette: &Palette) {
-    let month = app.chat_search_month;
+    let month = app.window.chat_search_month;
     let current = util::today();
     let latest = (month.year(), month.month()) >= (current.year(), current.month());
     let rtl = app.locale.rtl();
@@ -543,7 +543,7 @@ fn month_header(app: &mut App, ui: &mut egui::Ui, palette: &Palette) {
                 )
                 .clicked()
             {
-                app.chat_search_month = month_step(month, 1);
+                app.window.chat_search_month = month_step(month, 1);
             }
             if theme::icon_button(
                 ui,
@@ -555,14 +555,14 @@ fn month_header(app: &mut App, ui: &mut egui::Ui, palette: &Palette) {
             )
             .clicked()
             {
-                app.chat_search_month = month_step(month, -1);
+                app.window.chat_search_month = month_step(month, -1);
             }
         });
     });
 }
 
 fn month_grid(app: &mut App, ui: &mut egui::Ui, palette: &Palette) {
-    let month = app.chat_search_month;
+    let month = app.window.chat_search_month;
     let today = util::today();
     let block = CELL * 7.0;
     let head = 18.0;
@@ -608,7 +608,7 @@ fn month_grid(app: &mut App, ui: &mut egui::Ui, palette: &Palette) {
                 Sense::click()
             },
         );
-        let selected = app.chat_search_day == Some(date);
+        let selected = app.window.chat_search_day == Some(date);
         // Reachable and announced like every other button: the keyboard walks
         // to each day and a screen reader reads the date it picks.
         theme::reveal_focus(&response);
@@ -1026,8 +1026,8 @@ mod tests {
 
     /// The search pane with `count` matches for "engine".
     fn list_matches(app: &mut App, count: i64) {
-        app.chat_search = "engine".into();
-        app.chat_search_hits = (0..count)
+        app.window.chat_search = "engine".into();
+        app.window.chat_search_hits = (0..count)
             .map(|index| Message {
                 id: format!("m{index:03}"),
                 chat: "1@s.whatsapp.net".into(),
@@ -1110,7 +1110,7 @@ mod tests {
         let ctx = egui::Context::default();
         app.attach(&ctx);
         list_matches(&mut app, 80);
-        app.chat_search_truncated = true;
+        app.window.chat_search_truncated = true;
         search_frame(&mut app, &ctx);
         let more = super::super::focus::stops(&ctx)
             .into_iter()

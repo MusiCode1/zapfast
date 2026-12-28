@@ -12,7 +12,7 @@ pub fn respond(app: &mut App) {
             Command::SetArchived(chat, archived) => {
                 if let Some(shown) = app.chats.iter_mut().find(|shown| shown.id == chat) {
                     shown.archived = archived;
-                    if archived && app.open_chat.as_deref() == Some(chat.as_str()) {
+                    if archived && app.window.open_chat.as_deref() == Some(chat.as_str()) {
                         app.actions.push(crate::model::Action::CloseChat);
                     }
                 }
@@ -36,7 +36,7 @@ pub fn respond(app: &mut App) {
                 );
                 append(app, row);
                 app.poll_creating = false;
-                app.dialog = None;
+                app.window.dialog = None;
             }
             Command::VotePoll {
                 chat,
@@ -110,7 +110,7 @@ pub fn respond(app: &mut App) {
                     .and_then(crate::backend::picture_edit::inspect);
                 match read {
                     Ok(read) => {
-                        app.picture_edit =
+                        app.window.picture_edit =
                             Some(crate::model::PictureEdit::of_file(target, path, read));
                     }
                     Err(error) => app.toast_error(error),
@@ -159,7 +159,7 @@ pub fn respond(app: &mut App) {
                 ..
             } if offset > 0 => {
                 let gifs = app
-                    .gif_results
+                    .window.gif_results
                     .iter()
                     .rev()
                     .map(|gif| crate::model::Gif {
@@ -179,8 +179,8 @@ pub fn respond(app: &mut App) {
             }
             Command::SearchGifs { .. } => {
                 // The offline results were rendered before the tour began.
-                app.gif_pending = false;
-                app.gif_error = None;
+                app.window.gif_pending = false;
+                app.window.gif_error = None;
             }
             Command::SetBlocked { chat, blocked } => {
                 let ids = app.blocklist.ids.get_or_insert_with(Default::default);
@@ -220,24 +220,24 @@ pub fn respond(app: &mut App) {
                             .collect()
                     })
                     .unwrap_or_default();
-                if app.open_chat.as_deref() == Some(chat.as_str())
-                    && query == app.chat_search.trim()
+                if app.window.open_chat.as_deref() == Some(chat.as_str())
+                    && query == app.window.chat_search.trim()
                 {
-                    app.chat_search_truncated = hits.len() > limit;
+                    app.window.chat_search_truncated = hits.len() > limit;
                     hits.truncate(limit);
                     // Listing more keeps the row the arrows reached.
                     let reached = app
-                        .chat_search_selected
-                        .and_then(|index| app.chat_search_hits.get(index))
+                        .window.chat_search_selected
+                        .and_then(|index| app.window.chat_search_hits.get(index))
                         .map(|hit| hit.id.clone());
-                    app.chat_search_selected =
+                    app.window.chat_search_selected =
                         reached.and_then(|id| hits.iter().position(|hit| hit.id == id));
-                    app.chat_search_hits = hits;
-                    app.chat_search_pending = false;
+                    app.window.chat_search_hits = hits;
+                    app.window.chat_search_pending = false;
                 }
             }
             Command::WatchReceipts(Some((chat, message))) => {
-                app.message_receipts = Some(crate::model::MessageReceipts {
+                app.window.message_receipts = Some(crate::model::MessageReceipts {
                     chat,
                     message,
                     recipients: super::super::sample_recipients(crate::util::now()),
@@ -402,5 +402,5 @@ pub(super) fn append(app: &mut App, row: Message) {
         .expect("sample chat")
         .messages
         .push(row);
-    app.scroll_to_bottom = true;
+    app.window.scroll_to_bottom = true;
 }

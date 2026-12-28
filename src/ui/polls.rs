@@ -45,14 +45,14 @@ pub fn create(app: &mut App, ui: &mut egui::Ui, chat: &str) {
         let mut layouter = |ui: &egui::Ui, text: &dyn egui::TextBuffer, _: f32| {
             crate::bidi::layout_field(ui, text.as_str(), &format)
         };
-        let question_align = if crate::bidi::base_rtl(&app.poll_draft.question) {
+        let question_align = if crate::bidi::base_rtl(&app.window.poll_draft.question) {
             Align::RIGHT
         } else {
             Align::LEFT
         };
         let question_hint = crate::i18n::gettext(locale, "Ask a question");
         ui.add(
-            widgets::one_line(&mut app.poll_draft.question)
+            widgets::one_line(&mut app.window.poll_draft.question)
                 .id_salt("poll-question")
                 .bidi_hint_text(ui, &*question_hint, theme::regular(14.0))
                 .char_limit(255)
@@ -71,7 +71,7 @@ pub fn create(app: &mut App, ui: &mut egui::Ui, chat: &str) {
         );
         let height = (ui.ctx().content_rect().height() - 320.0).clamp(90.0, 330.0);
         let mut remove = None;
-        let removable = app.poll_draft.options.len() > 2;
+        let removable = app.window.poll_draft.options.len() > 2;
         egui::ScrollArea::vertical()
             .id_salt("poll-answers")
             .max_height(height)
@@ -80,7 +80,7 @@ pub fn create(app: &mut App, ui: &mut egui::Ui, chat: &str) {
                 let mut answer_layouter = |ui: &egui::Ui, text: &dyn egui::TextBuffer, _: f32| {
                     crate::bidi::layout_field(ui, text.as_str(), &answer_format)
                 };
-                for (index, answer) in app.poll_draft.options.iter_mut().enumerate() {
+                for (index, answer) in app.window.poll_draft.options.iter_mut().enumerate() {
                     ui.horizontal(|ui| {
                         let width = (ui.available_width() - 32.0).max(100.0);
                         let answer_align = if crate::bidi::base_rtl(answer) {
@@ -118,9 +118,9 @@ pub fn create(app: &mut App, ui: &mut egui::Ui, chat: &str) {
                 }
             });
         if let Some(index) = remove {
-            app.poll_draft.options.remove(index);
+            app.window.poll_draft.options.remove(index);
         }
-        if app.poll_draft.options.len() < 12
+        if app.window.poll_draft.options.len() < 12
             && theme::soft_button(
                 ui,
                 &palette,
@@ -130,11 +130,11 @@ pub fn create(app: &mut App, ui: &mut egui::Ui, chat: &str) {
             )
             .clicked()
         {
-            app.poll_draft.options.push(String::new());
+            app.window.poll_draft.options.push(String::new());
         }
         ui.add_space(8.0);
         ui.horizontal(|ui| {
-            widgets::switch(ui, &mut app.poll_draft.multiple);
+            widgets::switch(ui, &mut app.window.poll_draft.multiple);
             theme::text(
                 ui,
                 crate::i18n::gettext(locale, "Allow multiple answers"),
@@ -144,7 +144,7 @@ pub fn create(app: &mut App, ui: &mut egui::Ui, chat: &str) {
         });
     });
     ui.add_space(8.0);
-    let valid = app.poll_draft.validated();
+    let valid = app.window.poll_draft.validated();
     if let Err(error) = valid.as_ref() {
         theme::text(ui, error.said(locale), theme::regular(12.0), palette.dim);
     }
@@ -171,7 +171,7 @@ pub fn create(app: &mut App, ui: &mut egui::Ui, chat: &str) {
                 if theme::pill_button(ui, &palette, &button_label, true).clicked() {
                     app.actions.push(Action::CreatePoll {
                         chat: chat.into(),
-                        draft: app.poll_draft.clone(),
+                        draft: app.window.poll_draft.clone(),
                     });
                 }
             },

@@ -390,7 +390,7 @@ fn idle_scenarios() -> Vec<(&'static str, &'static str, Option<Setup>)> {
         (
             "composer-focused",
             "chat",
-            Some(|app: &mut App| app.focus_composer = true),
+            Some(|app: &mut App| app.window.focus_composer = true),
         ),
         ("composer-with-text", "typing", None),
         (
@@ -403,7 +403,7 @@ fn idle_scenarios() -> Vec<(&'static str, &'static str, Option<Setup>)> {
         (
             "calls",
             "chat",
-            Some(|app: &mut App| app.page = Page::Calls),
+            Some(|app: &mut App| app.window.page = Page::Calls),
         ),
         ("contact-typing-open-chat", "typers", None),
         // The sample has a member of another group typing, shown in the list.

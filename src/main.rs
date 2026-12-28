@@ -894,7 +894,7 @@ impl Shell {
         let hovering = ctx.input(|input| !input.raw.hovered_files.is_empty());
         #[cfg(target_os = "macos")]
         {
-            app.drop_pointer = hovering
+            app.window.drop_pointer = hovering
                 .then(|| zapfast::macos::pointer_in_window(frame, ctx))
                 .flatten();
         }
@@ -906,13 +906,13 @@ impl Shell {
         // winit moves the cursor with a file drag on Wayland and X11.
         #[cfg(all(unix, not(target_os = "macos")))]
         {
-            app.drop_pointer = hovering
+            app.window.drop_pointer = hovering
                 .then(|| ctx.input(|input| input.pointer.hover_pos()))
                 .flatten();
         }
         #[cfg(windows)]
         {
-            app.drop_pointer = hovering.then(|| windows_drop_pointer(ctx)).flatten();
+            app.window.drop_pointer = hovering.then(|| windows_drop_pointer(ctx)).flatten();
         }
         app.window_logic(ctx);
         #[cfg(all(unix, not(target_os = "macos")))]

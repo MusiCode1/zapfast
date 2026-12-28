@@ -13,7 +13,7 @@ pub(crate) fn modal_id() -> egui::Id {
 }
 
 pub fn show(app: &mut App, ctx: &egui::Context) {
-    let Some(dialog) = app.dialog.clone() else {
+    let Some(dialog) = app.window.dialog.clone() else {
         return;
     };
     let palette = app.palette;
@@ -169,7 +169,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
             });
         });
     #[cfg(any(test, feature = "demo"))]
-    if matches!(app.dialog, Some(Dialog::Forward { .. })) {
+    if matches!(app.window.dialog, Some(Dialog::Forward { .. })) {
         ctx.data_mut(|data| {
             data.insert_temp(
                 egui::Id::unique(("forward-layout", "modal")),
@@ -397,7 +397,7 @@ fn unlock_locked_chats(app: &mut App, ui: &mut egui::Ui) {
     let local_code_hint = crate::i18n::gettext(app.locale, "Local code");
     let entry = ui
         .add(
-            super::widgets::one_line(&mut app.chat_lock_entry)
+            super::widgets::one_line(&mut app.window.chat_lock_entry)
                 .id(entry_id)
                 .password(true)
                 .bidi_hint_text(ui, &*local_code_hint, egui::FontSelection::Default)
@@ -410,7 +410,7 @@ fn unlock_locked_chats(app: &mut App, ui: &mut egui::Ui) {
     if setup {
         let confirm_code_hint = crate::i18n::gettext(app.locale, "Confirm code");
         ui.add(
-            super::widgets::one_line(&mut app.chat_lock_confirm)
+            super::widgets::one_line(&mut app.window.chat_lock_confirm)
                 .id(confirm_id)
                 .password(true)
                 .bidi_hint_text(ui, &*confirm_code_hint, egui::FontSelection::Default)
@@ -418,7 +418,7 @@ fn unlock_locked_chats(app: &mut App, ui: &mut egui::Ui) {
         )
         .bidi_hint(&confirm_code_hint);
     }
-    if app.chat_lock_error {
+    if app.window.chat_lock_error {
         theme::paragraph(
             ui,
             crate::i18n::gettext(app.locale, "That code did not match. Try again."),
@@ -426,8 +426,8 @@ fn unlock_locked_chats(app: &mut App, ui: &mut egui::Ui) {
             palette.danger,
         );
     }
-    let ready = !app.chat_lock_entry.trim().is_empty()
-        && (!setup || app.chat_lock_entry.trim() == app.chat_lock_confirm.trim());
+    let ready = !app.window.chat_lock_entry.trim().is_empty()
+        && (!setup || app.window.chat_lock_entry.trim() == app.window.chat_lock_confirm.trim());
     ui.horizontal(|ui| {
         let button_label = if setup {
             crate::i18n::gettext(app.locale, "Set code and open")
@@ -452,7 +452,7 @@ fn unlock_locked_chats(app: &mut App, ui: &mut egui::Ui) {
         }
     });
     if submit && ready {
-        let code = std::mem::take(&mut app.chat_lock_entry);
+        let code = std::mem::take(&mut app.window.chat_lock_entry);
         app.actions.push(if setup {
             Action::CreateChatLockCode(code)
         } else {
@@ -520,7 +520,7 @@ fn new_chat(app: &mut App, ui: &mut egui::Ui) {
     // the field reads the key, so the field does not lose focus first. The
     // matches are worked out after the field, so they include this frame's
     // typing.
-    let open_first = !app.new_chat_search.trim().is_empty()
+    let open_first = !app.window.new_chat_search.trim().is_empty()
         && ui.memory(|memory| memory.has_focus(field))
         && ui.input_mut(|input| super::keys::take_plain(input, egui::Key::Enter));
     let search = super::widgets::search_field(
@@ -528,17 +528,17 @@ fn new_chat(app: &mut App, ui: &mut egui::Ui) {
         app.locale,
         &palette,
         field,
-        &mut app.new_chat_search,
+        &mut app.window.new_chat_search,
         &search_hint,
         width,
     );
     if ui.memory(|memory| memory.focused().is_none()) {
         search.request_focus();
     }
-    let needle = crate::util::search_key(app.new_chat_search.trim());
+    let needle = crate::util::search_key(app.window.new_chat_search.trim());
     let contacts = contact_choices(app, &needle);
     let offer_self = app.offers_self(&needle);
-    let link = crate::target::parse_link(&app.new_chat_search);
+    let link = crate::target::parse_link(&app.window.new_chat_search);
     if let Some(request) = link.clone().filter(|_| open_first) {
         super::chats::open_link(app, request);
     } else if let Some(id) = contacts
@@ -635,7 +635,7 @@ fn new_chat(app: &mut App, ui: &mut egui::Ui) {
 
 /// Picks one of the reader's contacts to send to a chat as a contact card.
 fn send_contact(app: &mut App, ui: &mut egui::Ui, chat: &str) {
-    if let Some(contact) = app.send_contact_picked.clone() {
+    if let Some(contact) = app.window.send_contact_picked.clone() {
         confirm_send_contact(app, ui, chat, &contact);
         return;
     }
@@ -649,15 +649,15 @@ fn send_contact(app: &mut App, ui: &mut egui::Ui, chat: &str) {
         app.locale,
         &palette,
         field,
-        &mut app.send_contact_search,
+        &mut app.window.send_contact_search,
         &search_hint,
         width,
     );
-    if std::mem::take(&mut app.focus_send_contact) || ui.memory(|memory| memory.focused().is_none())
+    if std::mem::take(&mut app.window.focus_send_contact) || ui.memory(|memory| memory.focused().is_none())
     {
         search.request_focus();
     }
-    let needle = crate::util::search_key(app.send_contact_search.trim());
+    let needle = crate::util::search_key(app.window.send_contact_search.trim());
     let contacts: Vec<_> = shareable_contacts(app, &needle)
         .into_iter()
         .filter(|contact| contact != chat)
@@ -759,7 +759,7 @@ fn confirm_send_contact(app: &mut App, ui: &mut egui::Ui, chat: &str, contact: &
         ui.with_layout(super::mirror::from_end(ui, Align::Center), |ui| {
             let send =
                 theme::pill_button(ui, &palette, &crate::i18n::gettext(locale, "Send"), true);
-            if std::mem::take(&mut app.focus_send_contact) {
+            if std::mem::take(&mut app.window.focus_send_contact) {
                 send.request_focus();
             }
             // The second click of a double-click on the list may land here.
@@ -961,7 +961,7 @@ fn forward(app: &mut App, ui: &mut egui::Ui, messages: &[String]) {
     ui.ctx().data_mut(|data| {
         data.insert_temp(egui::Id::unique(("forward-layout", "footer")), footer_rect)
     });
-    if app.forward_reviewing {
+    if app.window.forward_reviewing {
         theme::text(
             ui,
             crate::i18n::gettext(app.locale, "Forward to these chats?"),
@@ -975,7 +975,7 @@ fn forward(app: &mut App, ui: &mut egui::Ui, messages: &[String]) {
             .min_scrolled_height(0.0)
             .auto_shrink([false, false])
             .show(ui, |ui| {
-                for id in &app.forward_recipients {
+                for id in &app.window.forward_recipients {
                     if let Some(chat) = app.chat(id) {
                         theme::text(ui, app.chat_title(chat), theme::regular(14.0), palette.text);
                     }
@@ -998,7 +998,7 @@ fn forward(app: &mut App, ui: &mut egui::Ui, messages: &[String]) {
         app.locale,
         &palette,
         egui::Id::unique("forward-search"),
-        &mut app.forward_search,
+        &mut app.window.forward_search,
         crate::i18n::gettext(app.locale, "Search chats").as_ref(),
         width,
     );
@@ -1007,7 +1007,7 @@ fn forward(app: &mut App, ui: &mut egui::Ui, messages: &[String]) {
     }
     ui.add_space(4.0);
 
-    let needle = crate::util::search_key(app.forward_search.trim());
+    let needle = crate::util::search_key(app.window.forward_search.trim());
     // Keep indices so only rows on screen copy the participant lists.
     let mut chats: Vec<usize> = (0..app.chats.len())
         .filter(|&index| {
@@ -1024,7 +1024,7 @@ fn forward(app: &mut App, ui: &mut egui::Ui, messages: &[String]) {
     let max_height = (footer_rect.top() - ui.cursor().top() - 8.0).max(1.0);
     // With room for one recipient a click swaps it; otherwise a full list
     // takes no more.
-    let full = app.forward_limit > 1 && app.forward_recipients.len() >= app.forward_limit;
+    let full = app.window.forward_limit > 1 && app.window.forward_recipients.len() >= app.window.forward_limit;
 
     let list = egui::ScrollArea::vertical()
         .id_salt("forward-chats")
@@ -1048,7 +1048,7 @@ fn forward(app: &mut App, ui: &mut egui::Ui, messages: &[String]) {
                     egui::WidgetInfo::selected(
                         egui::Role::Button,
                         ui.is_enabled(),
-                        app.forward_recipients.contains(&id),
+                        app.window.forward_recipients.contains(&id),
                         &title,
                     )
                 });
@@ -1056,7 +1056,7 @@ fn forward(app: &mut App, ui: &mut egui::Ui, messages: &[String]) {
                 ui.ctx().data_mut(|data| {
                     data.insert_temp(egui::Id::unique(("forward-recipient", &id)), rect)
                 });
-                let selected = app.forward_recipients.contains(&id);
+                let selected = app.window.forward_recipients.contains(&id);
                 let blocked = full && !selected;
                 super::mirror::row(ui, |ui| {
                     if !ui.is_rect_visible(rect) {
@@ -1141,7 +1141,7 @@ fn forward(app: &mut App, ui: &mut egui::Ui, messages: &[String]) {
 
 fn forward_footer(app: &mut App, ui: &mut egui::Ui) {
     let palette = app.palette;
-    if app.forward_reviewing {
+    if app.window.forward_reviewing {
         ui.horizontal(|ui| {
             if theme::pill_button(
                 ui,
@@ -1166,7 +1166,7 @@ fn forward_footer(app: &mut App, ui: &mut egui::Ui) {
         });
         return;
     }
-    let count = app.forward_recipients.len();
+    let count = app.window.forward_recipients.len();
     // Keep the action visible even when the translated count needs truncation.
     let (label, action) = if count > 1 {
         (
@@ -1212,8 +1212,8 @@ fn forward_footer(app: &mut App, ui: &mut egui::Ui) {
         }
     });
     // This UI lays out bottom-up: the note sits above the action row.
-    let full = app.forward_limit > 1 && app.forward_recipients.len() >= app.forward_limit;
-    let limit = if app.forward_limit == 1 {
+    let full = app.window.forward_limit > 1 && app.window.forward_recipients.len() >= app.window.forward_limit;
+    let limit = if app.window.forward_limit == 1 {
         Some(
             crate::i18n::gettext(
                 app.locale,
@@ -1227,9 +1227,9 @@ fn forward_footer(app: &mut App, ui: &mut egui::Ui) {
                 app.locale,
                 "You can forward to up to {count} chat",
                 "You can forward to up to {count} chats",
-                app.forward_limit as u32,
+                app.window.forward_limit as u32,
             )
-            .replace("{count}", &app.forward_limit.to_string()),
+            .replace("{count}", &app.window.forward_limit.to_string()),
         )
     } else {
         None
@@ -1285,7 +1285,7 @@ fn title(ui: &mut egui::Ui, app: &mut App, label: &str) {
                 &crate::i18n::gettext(app.locale, "Close"),
             );
             #[cfg(any(test, feature = "demo"))]
-            if matches!(app.dialog, Some(Dialog::Forward { .. })) {
+            if matches!(app.window.dialog, Some(Dialog::Forward { .. })) {
                 ui.ctx().data_mut(|data| {
                     data.insert_temp(egui::Id::unique(("forward-layout", "close")), close.rect)
                 });
@@ -1539,7 +1539,7 @@ fn confirm_clear_chat(app: &mut App, ui: &mut egui::Ui, id: &str) {
 fn join_group(app: &mut App, ui: &mut egui::Ui) {
     use crate::model::InviteState;
     let palette = app.palette;
-    let Some(invite) = app.invite.clone() else {
+    let Some(invite) = app.window.invite.clone() else {
         app.actions.push(Action::CloseDialog);
         return;
     };
@@ -1652,7 +1652,7 @@ fn cancel_row(app: &mut App, ui: &mut egui::Ui) {
 fn sticker_pack(app: &mut App, ui: &mut egui::Ui) {
     let palette = app.palette;
     let locale = app.locale;
-    let Some((pack, publisher)) = app.sticker_preview.clone() else {
+    let Some((pack, publisher)) = app.window.sticker_preview.clone() else {
         title(ui, app, &crate::i18n::gettext(locale, "Sticker pack"));
         ui.horizontal(|ui| {
             theme::spinner(ui, 16.0, palette.accent);
@@ -1674,7 +1674,7 @@ fn sticker_pack(app: &mut App, ui: &mut egui::Ui) {
         .max_height(320.0)
         .auto_shrink([false, true])
         .show(ui, |ui| {
-            super::picker::sticker_preview_grid(ui, &palette, &pack.stickers, app.window_focused);
+            super::picker::sticker_preview_grid(ui, &palette, &pack.stickers, app.window.window_focused);
         });
     ui.add_space(10.0);
     ui.horizontal(|ui| {
@@ -1707,7 +1707,7 @@ fn sticker_maker(app: &mut App, ui: &mut egui::Ui) {
     let palette = app.palette;
     let locale = app.locale;
     title(ui, app, &crate::i18n::gettext(locale, "Make a sticker"));
-    let Some(mut draft) = app.sticker_draft.clone() else {
+    let Some(mut draft) = app.window.sticker_draft.clone() else {
         cancel_row(app, ui);
         return;
     };
@@ -1814,9 +1814,9 @@ fn sticker_maker(app: &mut App, ui: &mut egui::Ui) {
             )
             .bidi_hint(&hint);
         });
-    app.sticker_draft = Some(draft);
+    app.window.sticker_draft = Some(draft);
     ui.add_space(10.0);
-    let can_send = app.open_chat.is_some();
+    let can_send = app.window.open_chat.is_some();
     ui.horizontal(|ui| {
         ui.with_layout(super::mirror::from_end(ui, Align::Center), |ui| {
             if can_send
@@ -2056,7 +2056,7 @@ pub(super) fn confirm_destructive(
     let cancel = crate::i18n::gettext(app.locale, "Cancel");
     ui.horizontal(|ui| {
         ui.with_layout(super::mirror::from_end(ui, Align::Center), |ui| {
-            let enabled = !matches!(app.dialog, Some(Dialog::ConfirmBlock { .. }))
+            let enabled = !matches!(app.window.dialog, Some(Dialog::ConfirmBlock { .. }))
                 || (app.is_connected() && app.blocklist.editable());
             if ui
                 .add_enabled_ui(enabled, |ui| danger_button(ui, app, button))
@@ -2562,11 +2562,11 @@ fn new_contact(app: &mut App, ui: &mut egui::Ui) {
     super::mirror::in_place(ui, |ui| {
         ui.add_enabled(
             named,
-            egui::Checkbox::new(&mut app.new_contact_to_phone, crate::bidi::atom(&*to_phone)),
+            egui::Checkbox::new(&mut app.window.new_contact_to_phone, crate::bidi::atom(&*to_phone)),
         )
     })
     .bidi_name(&to_phone);
-    let to_phone = Some(app.new_contact_to_phone);
+    let to_phone = Some(app.window.new_contact_to_phone);
     ui.add_space(8.0);
     ui.horizontal(|ui| {
         if app.new_contact_pending {
@@ -2795,13 +2795,13 @@ mod tests {
             chat.last_activity = 2000 + index;
             app.chats.push(chat);
         }
-        app.dialog = Some(Dialog::Forward {
+        app.window.dialog = Some(Dialog::Forward {
             chat: "source".into(),
             messages: vec!["m".into()],
         });
         let ctx = egui::Context::default();
         for search in ["", "sim", "simo"] {
-            app.forward_search = search.into();
+            app.window.forward_search = search.into();
             let mut times = Vec::new();
             while times.len() < 30 {
                 // The warm search phase hovers the drawn rows and keeps one of
@@ -2818,9 +2818,9 @@ mod tests {
                     events.push(egui::Event::PointerMoved(rect.center()));
                     if times.len() % 4 == 0 {
                         if times.len() % 8 == 0 {
-                            app.forward_recipients.clear();
+                            app.window.forward_recipients.clear();
                         } else {
-                            app.forward_recipients.push(row_ids[0].clone());
+                            app.window.forward_recipients.push(row_ids[0].clone());
                         }
                     }
                 }

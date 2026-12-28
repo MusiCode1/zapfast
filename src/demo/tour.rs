@@ -138,20 +138,20 @@ fn common_setup(app: &mut App) {
     }
     app.settings.theme = ThemeChoice::Dark;
     app.settings.keep_running_in_background = false;
-    app.page = Page::Chats;
-    app.dialog = None;
-    app.picker = None;
+    app.window.page = Page::Chats;
+    app.window.dialog = None;
+    app.window.picker = None;
     app.search.clear();
     app.search_hits.clear();
-    app.composer.clear();
+    app.window.composer.clear();
     app.drafts.clear();
-    app.reply_to = None;
+    app.window.reply_to = None;
     app.typing.clear();
     app.actions.clear();
-    app.open_chat = Some(super::SAMPLES[0].id.to_owned());
-    app.scroll_to_bottom = true;
-    app.scroll_anchor = None;
-    app.focus_composer = false;
+    app.window.open_chat = Some(super::SAMPLES[0].id.to_owned());
+    app.window.scroll_to_bottom = true;
+    app.window.scroll_anchor = None;
+    app.window.focus_composer = false;
     app.sidebar_visible = true;
     app.show_archived = false;
     app.backend.record_demo_commands();
@@ -564,7 +564,7 @@ impl Tour {
                 let rect = Self::bubble(app, ctx, message)?;
                 Some(rect.right_bottom() - vec2(5.0, 2.0))
             }
-            Target::Picker => app.picker_anchor.map(|rect| rect.center()),
+            Target::Picker => app.window.picker_anchor.map(|rect| rect.center()),
             Target::Gif => ctx
                 .read_response(egui::Id::unique("gif-search"))
                 .map(|r| r.rect.left_bottom() + vec2(60.0, 55.0)),
@@ -575,14 +575,14 @@ impl Tour {
                 .read_response(crate::ui::focus::control(ctx, stop)?)
                 .map(|r| r.rect.center()),
             Target::NewestHitDay => {
-                let day = crate::util::day_key(app.chat_search_hits.first()?.timestamp)?;
+                let day = crate::util::day_key(app.window.chat_search_hits.first()?.timestamp)?;
                 let id = egui::Id::unique(("chat-search-day", day.year(), day.month(), day.day()));
                 ctx.read_response(id).map(|r| r.rect.center())
             }
             // The pane's row for the oldest result, by where it was drawn
             // rather than by its text, which another font may lay out apart.
             Target::OldestHit => {
-                let key = crate::ui::pane::hit_row_id(&app.chat_search_hits.last()?.id);
+                let key = crate::ui::pane::hit_row_id(&app.window.chat_search_hits.last()?.id);
                 let row = ctx.data(|data| data.get_temp::<egui::Id>(key))?;
                 ctx.read_response(row).map(|r| r.rect.center())
             }
@@ -599,7 +599,7 @@ impl Tour {
                 .read_response(crate::ui::focus::named_button(ctx, tooltip)?)
                 .map(|r| r.rect.center()),
             Target::Reactions(message) => {
-                let id = crate::ui::conversation::bubble_id(app.open_chat.as_deref()?, message)
+                let id = crate::ui::conversation::bubble_id(app.window.open_chat.as_deref()?, message)
                     .with("reactions");
                 ctx.read_response(id).map(|r| r.rect.center())
             }
@@ -609,9 +609,9 @@ impl Tour {
     /// The part of a bubble in the open chat that the transcript shows.
     fn bubble(app: &App, ctx: &egui::Context, message: &str) -> Option<Rect> {
         let id =
-            crate::ui::conversation::bubble_id(app.open_chat.as_deref()?, message).with("rect");
+            crate::ui::conversation::bubble_id(app.window.open_chat.as_deref()?, message).with("rect");
         let rect = ctx.data(|d| d.get_temp::<Rect>(id))?;
-        let view = (*app.selection_view.lock().unwrap_or_else(|p| p.into_inner()))?;
+        let view = (*app.window.selection_view.lock().unwrap_or_else(|p| p.into_inner()))?;
         let rect = rect.intersect(view);
         rect.is_positive().then_some(rect)
     }
@@ -704,7 +704,7 @@ impl Tour {
         for &(from, until, speed) in self.script.scrolls() {
             let scroll = (at.min(until) - self.previous.max(from)).max(0.0) * speed;
             if scroll > 0.0
-                && let Some(view) = *app.selection_view.lock().unwrap_or_else(|p| p.into_inner())
+                && let Some(view) = *app.window.selection_view.lock().unwrap_or_else(|p| p.into_inner())
             {
                 self.pointer = view.center();
                 input.events.push(Event::MouseWheel {
@@ -912,7 +912,7 @@ mod tests {
         app.attach(&ctx);
         let mut tour = Tour::new(None, None);
         frame(&mut app, &mut tour, &ctx, Vec::new());
-        let chat = app.open_chat.clone().expect("a chat is open");
+        let chat = app.window.open_chat.clone().expect("a chat is open");
         let source = app.conversations[&chat]
             .messages
             .first()
@@ -957,10 +957,10 @@ mod tests {
         frame(&mut app, &mut tour, &ctx, Vec::new());
         app.actions.push(crate::model::Action::OpenChatSearch);
         frame(&mut app, &mut tour, &ctx, Vec::new());
-        app.chat_search = "engine".into();
+        app.window.chat_search = "engine".into();
         // Hits from another chat, so their text is painted only in the pane
         // and the click lands on the row rather than on a bubble.
-        app.chat_search_hits = app
+        app.window.chat_search_hits = app
             .conversations
             .get(&other)
             .map(|conversation| conversation.messages.clone())
@@ -972,20 +972,20 @@ mod tests {
         // the system when Settings carries no choice of its own.
         let title = crate::i18n::gettext(app.locale, "Search messages").to_string();
         assert!(tour.labels.contains_key(&title), "the pane names itself");
-        let hit = app.chat_search_hits.first().cloned().expect("a hit");
+        let hit = app.window.chat_search_hits.first().cloned().expect("a hit");
         // The row previews the line the query matched, not the message's first
         // line, so that is the text the click lands on.
         let preview = hit.text_matching("engine").unwrap_or_else(|| hit.summary());
         click(&mut app, &mut tour, &ctx, &preview);
         assert_eq!(
-            app.open_chat.as_deref(),
+            app.window.open_chat.as_deref(),
             Some(hit.chat.as_str()),
             "clicking a hit opens the chat it belongs to"
         );
         // The jump is consumed by the frame that scrolls to it, so the flash
         // it leaves behind is what says the message was the one asked for.
         assert_eq!(
-            app.jump_highlight
+            app.window.jump_highlight
                 .as_ref()
                 .map(|jump| (jump.chat.as_str(), jump.message.as_str())),
             Some((hit.chat.as_str(), hit.id.as_str())),
@@ -1006,16 +1006,16 @@ mod tests {
         frame(&mut app, &mut tour, &ctx, Vec::new());
         app.actions.push(crate::model::Action::OpenChatSearch);
         frame(&mut app, &mut tour, &ctx, Vec::new());
-        app.chat_search = "e".into();
+        app.window.chat_search = "e".into();
         // Newest first, as the archive answers.
-        app.chat_search_hits = app.conversations[&open]
+        app.window.chat_search_hits = app.conversations[&open]
             .messages
             .iter()
             .rev()
             .take(3)
             .cloned()
             .collect();
-        assert_eq!(app.chat_search_hits.len(), 3);
+        assert_eq!(app.window.chat_search_hits.len(), 3);
         frame(&mut app, &mut tour, &ctx, Vec::new());
         let field = egui::Id::unique("chat-message-search");
         assert!(ctx.memory(|memory| memory.has_focus(field)));
@@ -1030,13 +1030,13 @@ mod tests {
         frame(&mut app, &mut tour, &ctx, vec![key(egui::Key::ArrowDown)]);
         frame(&mut app, &mut tour, &ctx, vec![key(egui::Key::ArrowDown)]);
         frame(&mut app, &mut tour, &ctx, vec![key(egui::Key::ArrowDown)]);
-        assert_eq!(app.chat_search_selected, Some(2), "stops at the last");
+        assert_eq!(app.window.chat_search_selected, Some(2), "stops at the last");
         frame(&mut app, &mut tour, &ctx, vec![key(egui::Key::ArrowUp)]);
         frame(&mut app, &mut tour, &ctx, vec![key(egui::Key::Enter)]);
         frame(&mut app, &mut tour, &ctx, Vec::new());
-        let second = app.chat_search_hits[1].id.clone();
+        let second = app.window.chat_search_hits[1].id.clone();
         assert_eq!(
-            app.jump_highlight
+            app.window.jump_highlight
                 .as_ref()
                 .map(|jump| jump.message.as_str()),
             Some(second.as_str()),
@@ -1046,16 +1046,16 @@ mod tests {
             ctx.memory(|memory| memory.has_focus(field)),
             "and the field keeps the keyboard for the next one"
         );
-        assert!(app.chat_search_open);
+        assert!(app.window.chat_search_open);
         frame(&mut app, &mut tour, &ctx, vec![key(egui::Key::Escape)]);
         frame(&mut app, &mut tour, &ctx, Vec::new());
-        assert!(!app.chat_search_open, "Escape closes the pane");
+        assert!(!app.window.chat_search_open, "Escape closes the pane");
         assert_eq!(
-            app.open_chat.as_deref(),
+            app.window.open_chat.as_deref(),
             Some(open.as_str()),
             "not the chat"
         );
-        assert!(app.chat_search.is_empty());
+        assert!(app.window.chat_search.is_empty());
     }
 
     #[test]
@@ -1084,8 +1084,8 @@ mod tests {
         narrow(&mut app, &mut tour, Vec::new());
         app.actions.push(crate::model::Action::OpenChatSearch);
         narrow(&mut app, &mut tour, Vec::new());
-        app.chat_search = "e".into();
-        app.chat_search_hits = app.conversations[&open]
+        app.window.chat_search = "e".into();
+        app.window.chat_search_hits = app.conversations[&open]
             .messages
             .iter()
             .rev()
@@ -1110,19 +1110,19 @@ mod tests {
         };
         narrow(&mut app, &mut tour, vec![enter]);
         narrow(&mut app, &mut tour, Vec::new());
-        let newest = app.chat_search_hits[0].id.clone();
+        let newest = app.window.chat_search_hits[0].id.clone();
         assert_eq!(
-            app.jump_highlight
+            app.window.jump_highlight
                 .as_ref()
                 .map(|jump| jump.message.as_str()),
             Some(newest.as_str())
         );
-        assert!(!app.chat_search_open, "folded so the message shows");
-        assert_eq!(app.chat_search, "e", "with the search kept for later");
+        assert!(!app.window.chat_search_open, "folded so the message shows");
+        assert_eq!(app.window.chat_search, "e", "with the search kept for later");
         app.actions.push(crate::model::Action::OpenChatSearch);
         narrow(&mut app, &mut tour, Vec::new());
-        assert!(app.chat_search_open);
-        assert_eq!(app.chat_search_hits.len(), 2, "as it was");
+        assert!(app.window.chat_search_open);
+        assert_eq!(app.window.chat_search_hits.len(), 2, "as it was");
     }
 
     /// A frame at `size` that also reports the address the frame asked the
@@ -1201,7 +1201,7 @@ mod tests {
         let mut tour = Tour::new(None, None);
         let ada = super::super::sample_ids()[0].to_owned();
         let group = super::super::sample_ids()[1].to_owned();
-        let shown = |app: &App| app.info.as_ref().map(|info| info.chat.clone());
+        let shown = |app: &App| app.window.info.as_ref().map(|info| info.chat.clone());
         app.actions
             .push(crate::model::Action::OpenChat(ada.clone()));
         for _ in 0..3 {
@@ -1211,16 +1211,16 @@ mod tests {
         // lands on the header.
         click(&mut app, &mut tour, &ctx, "Ada Lovelace");
         assert_eq!(shown(&app), Some(ada.clone()), "the header opens it");
-        assert!(app.dialog.is_none(), "as a panel, not a modal");
+        assert!(app.window.dialog.is_none(), "as a panel, not a modal");
         app.actions.push(crate::model::Action::CloseInfo);
         frame(&mut app, &mut tour, &ctx, Vec::new());
-        app.open_header_menu = Some(ada.clone());
+        app.window.open_header_menu = Some(ada.clone());
         for _ in 0..3 {
             frame(&mut app, &mut tour, &ctx, Vec::new());
         }
         click(&mut app, &mut tour, &ctx, "Info");
         assert_eq!(shown(&app), Some(ada.clone()), "the header menu opens it");
-        app.open_header_menu = None;
+        app.window.open_header_menu = None;
         app.actions
             .push(crate::model::Action::OpenChat(group.clone()));
         for _ in 0..3 {
@@ -1232,14 +1232,14 @@ mod tests {
         let mira = "491702222222@s.whatsapp.net";
         click(&mut app, &mut tour, &ctx, "Mira");
         assert_eq!(shown(&app), Some(mira.to_owned()), "a sender opens theirs");
-        assert_eq!(app.open_chat.as_deref(), Some(group.as_str()));
+        assert_eq!(app.window.open_chat.as_deref(), Some(group.as_str()));
         // The chat list's Info opens that chat and its panel together.
         app.open_chat_menu = Some(ada.clone());
         for _ in 0..3 {
             frame(&mut app, &mut tour, &ctx, Vec::new());
         }
         click(&mut app, &mut tour, &ctx, "Info");
-        assert_eq!(app.open_chat.as_deref(), Some(ada.as_str()));
+        assert_eq!(app.window.open_chat.as_deref(), Some(ada.as_str()));
         assert_eq!(shown(&app), Some(ada), "the chat list's Info opens both");
     }
 
@@ -1275,7 +1275,7 @@ mod tests {
             frame_sized(&mut app, &mut tour, &ctx, vec2(560.0, 600.0), Vec::new());
         }
         assert_eq!(docked(&ctx), Some(false), "a page in a narrow window");
-        assert!(app.info.is_some());
+        assert!(app.window.info.is_some());
         app.actions.push(crate::model::Action::CloseInfo);
         frame_sized(&mut app, &mut tour, &ctx, vec2(560.0, 600.0), Vec::new());
         assert_eq!(docked(&ctx), None, "gone with the panel");
@@ -1301,7 +1301,7 @@ mod tests {
         for _ in 0..3 {
             frame_sized(&mut app, &mut tour, &ctx, size, Vec::new());
         }
-        let view = |app: &App| app.info.as_ref().map(|info| info.view);
+        let view = |app: &App| app.window.info.as_ref().map(|info| info.view);
         // The panel's copy is translated, and the interface language
         // follows the system when Settings carries no choice of its own.
         let locale = app.locale;
@@ -1330,20 +1330,20 @@ mod tests {
         );
         click_sized(&mut app, &mut tour, &ctx, size, &detail);
         assert_eq!(
-            app.jump_highlight
+            app.window.jump_highlight
                 .as_ref()
                 .map(|jump| jump.message.as_str()),
             Some("ada-doc"),
             "a document goes to its message"
         );
-        assert!(app.info.is_some(), "and the panel stays");
+        assert!(app.window.info.is_some(), "and the panel stays");
         let links = crate::ui::info::tab_label(&app, MediaTab::Links);
         click_sized(&mut app, &mut tour, &ctx, size, &links);
         assert_eq!(view(&app), Some(InfoView::Media(MediaTab::Links)));
         // The newest link the listing found, whichever the tour's sample
         // put there.
         let link = app
-            .info_media
+            .window.info_media
             .as_ref()
             .and_then(|media| media.links.first())
             .cloned()
@@ -1371,7 +1371,7 @@ mod tests {
         frame_sized(&mut app, &mut tour, &ctx, size, vec![escape.clone()]);
         assert_eq!(view(&app), Some(InfoView::Overview));
         frame_sized(&mut app, &mut tour, &ctx, size, vec![escape]);
-        assert!(app.info.is_none());
+        assert!(app.window.info.is_none());
     }
 
     /// The Tab key stays inside the panel's name fields while one is being
@@ -1415,7 +1415,7 @@ mod tests {
             "Tab reaches the surname, focus is on {:?}",
             ctx.memory(|memory| memory.focused())
         );
-        assert!(app.contact_edit.is_some(), "the edit is still open");
+        assert!(app.window.contact_edit.is_some(), "the edit is still open");
     }
 
     /// Enter on the "Media, links and docs" row opens the media view with
@@ -1452,7 +1452,7 @@ mod tests {
             frame_sized(&mut app, &mut tour, &ctx, size, Vec::new());
         }
         assert_eq!(
-            app.info.as_ref().map(|info| info.view),
+            app.window.info.as_ref().map(|info| info.view),
             Some(InfoView::Media(MediaTab::Media))
         );
         let back = control(&ctx, Stop::InfoClose).expect("the Back button");
@@ -1466,7 +1466,7 @@ mod tests {
             frame_sized(&mut app, &mut tour, &ctx, size, Vec::new());
         }
         assert_eq!(
-            app.info.as_ref().map(|info| info.view),
+            app.window.info.as_ref().map(|info| info.view),
             Some(InfoView::Overview)
         );
         let row = control(&ctx, Stop::InfoControl(crate::ui::info::MEDIA_ROW_STOP))
@@ -1494,7 +1494,7 @@ mod tests {
             frame_sized(&mut app, &mut tour, &ctx, size, Vec::new());
         }
         assert_eq!(
-            app.info.as_ref().map(|info| info.view),
+            app.window.info.as_ref().map(|info| info.view),
             Some(InfoView::Media(MediaTab::Docs))
         );
         let locale = app.locale;
@@ -1515,13 +1515,13 @@ mod tests {
         );
         click_sized(&mut app, &mut tour, &ctx, size, &detail);
         assert_eq!(
-            app.jump_highlight
+            app.window.jump_highlight
                 .as_ref()
                 .map(|jump| jump.message.as_str()),
             Some("ada-doc")
         );
         assert!(
-            app.info.is_none(),
+            app.window.info.is_none(),
             "the panel folds away over a narrow chat"
         );
     }
@@ -1551,7 +1551,7 @@ mod tests {
         for _ in 0..2 {
             frame(&mut app, &mut tour, &ctx, Vec::new());
         }
-        assert_eq!(app.info.as_ref().map(|info| info.chat.as_str()), Some(mira));
+        assert_eq!(app.window.info.as_ref().map(|info| info.chat.as_str()), Some(mira));
         let title = crate::i18n::gettext(app.locale, "Media, links and docs").to_string();
         assert!(
             !tour.labels.contains_key(&title),
@@ -1588,8 +1588,8 @@ mod tests {
             app.attach(&ctx);
             let mut tour = Tour::new(None, None);
             let id = super::super::sample_ids()[index].to_owned();
-            app.open_chat = Some(id.clone());
-            app.info = Some(crate::model::InfoPanel {
+            app.window.open_chat = Some(id.clone());
+            app.window.info = Some(crate::model::InfoPanel {
                 chat: id.clone(),
                 view: crate::model::InfoView::Overview,
                 back_to: None,
@@ -1630,7 +1630,7 @@ mod tests {
             click(&mut app, &mut tour, &ctx, &leave);
             assert!(
                 matches!(
-                    app.dialog,
+                    app.window.dialog,
                     Some(crate::model::Dialog::ConfirmLeaveGroup(ref open)) if *open == id
                 ),
                 "the button opens the confirm dialog for {id}"
@@ -1650,7 +1650,7 @@ mod tests {
             // Cancelling leaves the chat alone.
             let cancel = crate::i18n::gettext(locale, "Cancel").to_string();
             click(&mut app, &mut tour, &ctx, &cancel);
-            assert!(app.dialog.is_none(), "cancel closes the dialog");
+            assert!(app.window.dialog.is_none(), "cancel closes the dialog");
             let chat = app.chat(&id).expect("chat");
             assert!(!chat.read_only, "cancelling does not leave the chat");
             assert!(chat.can_leave(&app.our_ids()), "and it stays leaveable");
@@ -1664,14 +1664,14 @@ mod tests {
         let ctx = egui::Context::default();
         app.attach(&ctx);
         let mut tour = Tour::new(None, None);
-        let chat = app.open_chat.clone().unwrap();
+        let chat = app.window.open_chat.clone().unwrap();
         for multiple in [false, true] {
             app.actions
                 .push(crate::model::Action::ShowDialog(Dialog::CreatePoll(
                     chat.clone(),
                 )));
             frame(&mut app, &mut tour, &ctx, Vec::new());
-            app.poll_draft = crate::model::PollDraft {
+            app.window.poll_draft = crate::model::PollDraft {
                 question: "Lunch?".into(),
                 options: vec!["Pizza".into(), "Pasta".into()],
                 multiple,
@@ -1680,7 +1680,7 @@ mod tests {
                 frame(&mut app, &mut tour, &ctx, Vec::new());
             }
             click(&mut app, &mut tour, &ctx, "Send poll");
-            assert!(app.dialog.is_none());
+            assert!(app.window.dialog.is_none());
             assert!(!app.poll_creating);
             for _ in 0..3 {
                 frame(&mut app, &mut tour, &ctx, Vec::new());
@@ -1713,7 +1713,7 @@ mod tests {
     #[test]
     fn the_settings_search_finds_account_privacy_rows() {
         let mut app = super::super::tests::app();
-        app.page = Page::Settings;
+        app.window.page = Page::Settings;
         app.settings_search = "profile photo".into();
         let ctx = egui::Context::default();
         app.attach(&ctx);
@@ -1736,7 +1736,7 @@ mod tests {
     #[test]
     fn receipts_and_typing_sit_in_settings_privacy() {
         let mut app = super::super::tests::app();
-        app.page = Page::Settings;
+        app.window.page = Page::Settings;
         // The section headings are translated, so pin the interface language
         // rather than reading whatever this machine is set to.
         app.settings.interface_language = Some(crate::i18n::Locale::English);
@@ -1809,7 +1809,7 @@ mod tests {
         let mut app = super::super::tests::app();
         // Keep Follow system unique to the open menu while scrolling its choices.
         app.settings.theme = ThemeChoice::Dark;
-        app.page = Page::Settings;
+        app.window.page = Page::Settings;
         app.custom_themes =
             crate::theme::Catalog::preview(crate::theme::presets().collect(), false);
         let ctx = egui::Context::default();
@@ -1961,41 +1961,41 @@ mod tests {
                 let hovered = Tour::bubble(&app, &ctx, "group-reply")
                     .is_some_and(|rect| rect.contains(tour.pointer));
                 let checks = [
-                    app.composer_tools_open,
-                    matches!(app.dialog, Some(Dialog::CreatePoll(_))),
-                    app.chat_search_open && app.chat_search_hits.len() >= 3,
-                    app.chat_search_calendar,
-                    app.chat_search_day.is_some() && !app.chat_search_hits.is_empty(),
-                    app.jump_highlight.is_some(),
-                    app.image_preview.is_some(),
-                    app.image_preview
+                    app.window.composer_tools_open,
+                    matches!(app.window.dialog, Some(Dialog::CreatePoll(_))),
+                    app.window.chat_search_open && app.window.chat_search_hits.len() >= 3,
+                    app.window.chat_search_calendar,
+                    app.window.chat_search_day.is_some() && !app.window.chat_search_hits.is_empty(),
+                    app.window.jump_highlight.is_some(),
+                    app.window.image_preview.is_some(),
+                    app.window.image_preview
                         .as_ref()
                         .is_some_and(|preview| !preview.is_fit()),
                     app.video.status(whats_new::VIDEO).is_some(),
                     app.video.status(whats_new::NOTE).is_some(),
-                    app.picker == Some(PickerTab::Stickers)
-                        && app.sticker_shelf == StickerShelf::Favorites,
-                    app.picker == Some(PickerTab::Stickers)
-                        && matches!(app.sticker_shelf, StickerShelf::Pack(_)),
-                    app.sticker_search == "🐸",
-                    app.sticker_search == "bom dia",
-                    matches!(app.dialog, Some(Dialog::MessageInfo { .. }))
-                        && app.message_receipts.is_some(),
+                    app.window.picker == Some(PickerTab::Stickers)
+                        && app.window.sticker_shelf == StickerShelf::Favorites,
+                    app.window.picker == Some(PickerTab::Stickers)
+                        && matches!(app.window.sticker_shelf, StickerShelf::Pack(_)),
+                    app.window.sticker_search == "🐸",
+                    app.window.sticker_search == "bom dia",
+                    matches!(app.window.dialog, Some(Dialog::MessageInfo { .. }))
+                        && app.window.message_receipts.is_some(),
                     app.chat_filter == crate::model::ChatFilter::Favorites,
                     app.label_filter.as_deref() == Some("label-work"),
                     tour.labels.contains_key("Mark as unread")
                         && tour.labels.contains_key("Follow up")
                         && egui::Popup::is_any_open(&ctx),
-                    app.recording.is_some(),
+                    app.window.recording.is_some(),
                     app.conversations[group].message("tour-voice").is_some(),
                     app.player.speed() == 1.75,
                     app.sidebar_mode() == crate::model::SidebarDisplayMode::CollapsedIconsOnly,
-                    hovered && app.selection.is_none(),
-                    app.selection
+                    hovered && app.window.selection.is_none(),
+                    app.window.selection
                         .as_ref()
                         .is_some_and(|(_, selected)| selected.len() >= 2),
-                    matches!(app.dialog, Some(Dialog::Forward { .. })),
-                    app.page == Page::Settings && tour.labels.contains_key("Русский"),
+                    matches!(app.window.dialog, Some(Dialog::Forward { .. })),
+                    app.window.page == Page::Settings && tour.labels.contains_key("Русский"),
                     app.settings_search == "privacy" && tour.labels.contains_key("Last seen"),
                     app.settings.theme == ThemeChoice::Light,
                 ];
@@ -2019,17 +2019,17 @@ mod tests {
         assert!(missing.is_empty(), "never shown: {missing:?}");
         // It ends in the light theme, back in the chats, in English, with
         // nothing left open.
-        assert_eq!(app.page, Page::Chats);
-        assert_eq!(app.open_chat.as_deref(), Some(group));
+        assert_eq!(app.window.page, Page::Chats);
+        assert_eq!(app.window.open_chat.as_deref(), Some(group));
         assert_eq!(app.settings.theme, ThemeChoice::Light);
         assert_eq!(
             app.settings.interface_language,
             Some(crate::i18n::Locale::English)
         );
-        assert!(app.dialog.is_none());
-        assert!(app.selection.is_none());
-        assert!(app.recording.is_none());
-        assert!(app.image_preview.is_none());
+        assert!(app.window.dialog.is_none());
+        assert!(app.window.selection.is_none());
+        assert!(app.window.recording.is_none());
+        assert!(app.window.image_preview.is_none());
         assert!(app.backend.is_offline());
     }
 
@@ -2169,7 +2169,7 @@ mod tests {
                             == 3
                 }) && app.call_member_frames.len() == 3
                     && app.call_local_frame.is_some(),
-                app.page == Page::Calls
+                app.window.page == Page::Calls
                     && app
                         .call_log
                         .iter()
@@ -2224,18 +2224,18 @@ mod tests {
                     .map(|row| row.content.full_summary())
                     .unwrap_or_default()
             };
-            let gifs = app.gif_results.len();
-            if app.picker == Some(PickerTab::Gifs) {
+            let gifs = app.window.gif_results.len();
+            if app.window.picker == Some(PickerTab::Gifs) {
                 first_gifs.get_or_insert(gifs);
             }
-            if let Some(Dialog::ExportChat { include_media, .. }) = &app.dialog {
+            if let Some(Dialog::ExportChat { include_media, .. }) = &app.window.dialog {
                 exports[usize::from(*include_media)] = true;
             }
             let reactions =
                 crate::ui::conversation::bubble_id(group, "group-photo").with("reaction-list");
             let checks = [
                 matches!(
-                    app.composer_preview.as_ref().map(|preview| &preview.state),
+                    app.window.composer_preview.as_ref().map(|preview| &preview.state),
                     Some(crate::app::LinkPreviewState::Ready(_))
                 ),
                 app.conversations[ada].messages.iter().any(|row| {
@@ -2249,11 +2249,11 @@ mod tests {
                         )
                 }),
                 // Files on disk, so the review shows the pictures.
-                app.pending.len() == 2
-                    && app.pending.iter().all(|staged| {
+                app.window.pending.len() == 2
+                    && app.window.pending.iter().all(|staged| {
                         matches!(&staged.item, crate::app::Pending::File(path) if path.is_file())
                     }),
-                app.pending.len() == 2 && app.composer == whats_new_21::CAPTION,
+                app.window.pending.len() == 2 && app.window.composer == whats_new_21::CAPTION,
                 app.uploads.len() == 2,
                 app.uploads.len() == 1 && app.uploads[0].percent >= 71,
                 app.conversations[ada].message("tour-photo").is_some(),
@@ -2262,12 +2262,12 @@ mod tests {
                     && tour.labels.contains_key("Monospace")
                     && egui::Popup::is_any_open(ctx),
                 last_text(group).contains("*tonight*"),
-                app.picker == Some(PickerTab::Gifs) && gifs > 0,
+                app.window.picker == Some(PickerTab::Gifs) && gifs > 0,
                 first_gifs.is_some_and(|first| gifs > first)
-                    && app.gif_results.iter().all(|gif| {
+                    && app.window.gif_results.iter().all(|gif| {
                         gif.animated.as_ref().is_some_and(|path| path.is_file())
                     })
-                    && app.gif_results[..6]
+                    && app.window.gif_results[..6]
                         .iter()
                         .map(|gif| gif.animated.clone())
                         .collect::<std::collections::HashSet<_>>()
@@ -2286,9 +2286,9 @@ mod tests {
             }
         });
         never_shown(&features, &seen);
-        assert_eq!(app.page, Page::Chats);
-        assert_eq!(app.open_chat.as_deref(), Some(katherine));
-        assert!(app.dialog.is_none());
+        assert_eq!(app.window.page, Page::Chats);
+        assert_eq!(app.window.open_chat.as_deref(), Some(katherine));
+        assert!(app.window.dialog.is_none());
         assert!(app.uploads.is_empty());
         assert!(app.backend.is_offline());
     }
@@ -2317,11 +2317,11 @@ mod tests {
                 app.frame_ui(ui);
                 tour.observe(&mut app, &ctx);
                 seen[0] |= egui::Popup::is_any_open(&ctx);
-                seen[1] |= app.reply_to.is_some();
-                seen[2] |= app.picker == Some(PickerTab::Gifs);
-                seen[3] |= app.picker == Some(PickerTab::Stickers);
-                seen[4] |= app.info.is_some();
-                seen[5] |= matches!(app.dialog, Some(Dialog::Shortcuts));
+                seen[1] |= app.window.reply_to.is_some();
+                seen[2] |= app.window.picker == Some(PickerTab::Gifs);
+                seen[3] |= app.window.picker == Some(PickerTab::Stickers);
+                seen[4] |= app.window.info.is_some();
+                seen[5] |= matches!(app.window.dialog, Some(Dialog::Shortcuts));
                 seen[6] |= app.settings.theme == ThemeChoice::Light;
             });
             output.textures_delta.clear();
@@ -2363,8 +2363,8 @@ mod tests {
         assert_eq!(group.messages.last().unwrap().mentions.len(), 1);
         assert_eq!(app.settings.theme, ThemeChoice::Dark);
         assert!(app.backend.is_offline());
-        assert!(app.composer.is_empty());
-        assert!(app.dialog.is_none());
+        assert!(app.window.composer.is_empty());
+        assert!(app.window.dialog.is_none());
 
         let mut input = egui::RawInput::default();
         input.events.push(Event::Key {

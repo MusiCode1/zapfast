@@ -470,7 +470,7 @@ fn header(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> Rect {
                     ui.add_space(super::rail::lights_past(ui.ctx(), 0.0));
                 } else if !rtl
                     && app.sidebar_mode() == crate::model::SidebarDisplayMode::CollapsedIconsOnly
-                    && app.page == crate::model::Page::Chats
+                    && app.window.page == crate::model::Page::Chats
                     && !super::macos_title_strip(app, ui.ctx())
                 {
                     // Beside the rail alone, the lights reach over this header,
@@ -484,7 +484,7 @@ fn header(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> Rect {
                     let back_glass = ui.painter().add(egui::Shape::Noop);
                     // On the Calls tab the list underneath is the call
                     // history.
-                    let back_label = if app.page == crate::model::Page::Calls {
+                    let back_label = if app.window.page == crate::model::Page::Calls {
                         crate::i18n::gettext(app.locale, "Back to the calls").into_owned()
                     } else {
                         crate::i18n::gettext(app.locale, "Back to chats").into_owned()
@@ -744,7 +744,7 @@ fn header(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> Rect {
                     let video_call_label = crate::i18n::gettext(app.locale, "Video call");
                     // Demo/test: hold this menu open for a screenshot.
                     #[cfg(any(test, feature = "demo"))]
-                    if app.open_header_menu.as_deref() == Some(chat.id.as_str()) {
+                    if app.window.open_header_menu.as_deref() == Some(chat.id.as_str()) {
                         egui::Popup::open_id(ui.ctx(), more.id.with("popup"));
                     }
                     fastframe_ui::Menu::new()
@@ -753,7 +753,7 @@ fn header(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> Rect {
                             if folded {
                                 if super::menu::item(ui, Some(Icon::Search), search_label.as_ref())
                                 {
-                                    app.actions.push(if app.chat_search_open {
+                                    app.actions.push(if app.window.chat_search_open {
                                         Action::CloseChatSearch
                                     } else {
                                         Action::OpenChatSearch
@@ -919,7 +919,7 @@ fn header(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> Rect {
                             }
                         }
                     }
-                    let searching = app.chat_search_open;
+                    let searching = app.window.chat_search_open;
                     if !folded {
                         let tip = format!(
                             "{} ({})",
@@ -1262,13 +1262,13 @@ fn take_plain_key(ui: &mut egui::Ui, key: Key) -> bool {
 /// Slack-style emoji suggestions above the composer. The composer keeps
 /// focus, so ordinary typing continues refining the query.
 fn emoji_suggestions(app: &mut App, ui: &mut egui::Ui, field: egui::Id) {
-    app.emoji_list_shown = false;
+    app.window.emoji_list_shown = false;
     let cursor = egui::TextEdit::load_state(ui.ctx(), field)
         .and_then(|state| state.cursor.char_range())
         .map(|range| range.primary.index.0)
-        .unwrap_or_else(|| app.composer.chars().count());
-    let Some((end, query)) = active_emoji(&app.composer, app.emoji_start, cursor) else {
-        app.emoji_start = None;
+        .unwrap_or_else(|| app.window.composer.chars().count());
+    let Some((end, query)) = active_emoji(&app.window.composer, app.window.emoji_start, cursor) else {
+        app.window.emoji_start = None;
         return;
     };
     // One character after the colon is most often an emoticon (`:D`, `:P`,
@@ -1277,24 +1277,24 @@ fn emoji_suggestions(app: &mut App, ui: &mut egui::Ui, field: egui::Id) {
     if query.chars().count() == 1 {
         return;
     }
-    let start = app.emoji_start.expect("checked above");
+    let start = app.window.emoji_start.expect("checked above");
     let candidates = emoji_candidates(app, query);
     if candidates.is_empty() {
         return;
     }
-    app.emoji_list_shown = true;
+    app.window.emoji_list_shown = true;
 
     let down = take_plain_key(ui, Key::ArrowDown);
     let up = take_plain_key(ui, Key::ArrowUp);
     if down {
-        app.emoji_selected = (app.emoji_selected + 1) % candidates.len();
+        app.window.emoji_selected = (app.window.emoji_selected + 1) % candidates.len();
     }
     if up {
-        app.emoji_selected = (app.emoji_selected + candidates.len() - 1) % candidates.len();
+        app.window.emoji_selected = (app.window.emoji_selected + candidates.len() - 1) % candidates.len();
     }
-    app.emoji_selected = app.emoji_selected.min(candidates.len() - 1);
+    app.window.emoji_selected = app.window.emoji_selected.min(candidates.len() - 1);
     let submit = take_plain_key(ui, Key::Enter) || take_plain_key(ui, Key::Tab);
-    let mut picked = submit.then(|| candidates[app.emoji_selected].clone());
+    let mut picked = submit.then(|| candidates[app.window.emoji_selected].clone());
     let palette = app.palette;
 
     let list = widgets::raised(ui, &palette, suggestion_frame(&palette), |ui| {
@@ -1303,7 +1303,7 @@ fn emoji_suggestions(app: &mut App, ui: &mut egui::Ui, field: egui::Id) {
         for (index, candidate) in candidates.iter().enumerate() {
             let (rect, response) =
                 ui.allocate_exact_size(vec2(ui.available_width(), row_height), Sense::click());
-            if index == app.emoji_selected {
+            if index == app.window.emoji_selected {
                 ui.painter().rect_filled(
                     rect,
                     SUGGESTION_ROW_RADIUS,
@@ -1365,7 +1365,7 @@ fn emoji_suggestions(app: &mut App, ui: &mut egui::Ui, field: egui::Id) {
                 .on_hover_cursor(egui::CursorIcon::PointingHand)
                 .clicked()
             {
-                app.emoji_selected = index;
+                app.window.emoji_selected = index;
                 picked = Some(candidate.clone());
             }
         }
@@ -1411,12 +1411,12 @@ fn mention_picker(app: &mut App, ui: &mut egui::Ui, chat: &Chat, field: egui::Id
     let cursor = egui::TextEdit::load_state(ui.ctx(), field)
         .and_then(|state| state.cursor.char_range())
         .map(|range| range.primary.index.0)
-        .unwrap_or_else(|| app.composer.chars().count());
-    let Some((end, query)) = active_mention(&app.composer, app.mention_start, cursor) else {
-        app.mention_start = None;
+        .unwrap_or_else(|| app.window.composer.chars().count());
+    let Some((end, query)) = active_mention(&app.window.composer, app.window.mention_start, cursor) else {
+        app.window.mention_start = None;
         return;
     };
-    let start = app.mention_start.expect("checked above");
+    let start = app.window.mention_start.expect("checked above");
     let candidates = app.mention_candidates(chat, query);
     if candidates.is_empty() {
         return;
@@ -1424,14 +1424,14 @@ fn mention_picker(app: &mut App, ui: &mut egui::Ui, chat: &Chat, field: egui::Id
     let down = take_plain_key(ui, Key::ArrowDown);
     let up = take_plain_key(ui, Key::ArrowUp);
     if down {
-        app.mention_selected = (app.mention_selected + 1) % candidates.len();
+        app.window.mention_selected = (app.window.mention_selected + 1) % candidates.len();
     }
     if up {
-        app.mention_selected = (app.mention_selected + candidates.len() - 1) % candidates.len();
+        app.window.mention_selected = (app.window.mention_selected + candidates.len() - 1) % candidates.len();
     }
-    app.mention_selected = app.mention_selected.min(candidates.len() - 1);
+    app.window.mention_selected = app.window.mention_selected.min(candidates.len() - 1);
     let submit = take_plain_key(ui, Key::Enter) || take_plain_key(ui, Key::Tab);
-    let mut picked = submit.then(|| candidates[app.mention_selected].clone());
+    let mut picked = submit.then(|| candidates[app.window.mention_selected].clone());
     let palette = app.palette;
     let everyone_alias = crate::mentions::everyone_alias(app.locale);
 
@@ -1456,7 +1456,7 @@ fn mention_picker(app: &mut App, ui: &mut egui::Ui, chat: &Chat, field: egui::Id
                 .data(|data| data.get_temp::<f32>(offset_id))
                 .unwrap_or(0.0);
             area = area.vertical_scroll_offset(reveal_row(
-                app.mention_selected,
+                app.window.mention_selected,
                 visible,
                 row_height,
                 offset,
@@ -1468,10 +1468,10 @@ fn mention_picker(app: &mut App, ui: &mut egui::Ui, chat: &Chat, field: egui::Id
                 let (rect, response) =
                     ui.allocate_exact_size(vec2(ui.available_width(), row_height), Sense::click());
                 #[cfg(test)]
-                if index == app.mention_selected {
+                if index == app.window.mention_selected {
                     ui.data_mut(|data| data.insert_temp(mention_row_test_id(), rect));
                 }
-                if index == app.mention_selected {
+                if index == app.window.mention_selected {
                     ui.painter()
                         .rect_filled(rect, SUGGESTION_ROW_RADIUS, palette.surface_hover);
                 }
@@ -1545,7 +1545,7 @@ fn mention_picker(app: &mut App, ui: &mut egui::Ui, chat: &Chat, field: egui::Id
                 // Only a moving pointer takes the choice: one resting
                 // over the list would take it back from the keys.
                 if response.hovered() && pointer_moved {
-                    app.mention_selected = index;
+                    app.window.mention_selected = index;
                 }
                 if response
                     .on_hover_cursor(egui::CursorIcon::PointingHand)
@@ -1572,11 +1572,11 @@ fn mention_picker(app: &mut App, ui: &mut egui::Ui, chat: &Chat, field: egui::Id
 
 /// Review only while the composer can send its staged files.
 fn reviewing_attachments(app: &App, chat: &Chat) -> bool {
-    !app.pending.is_empty()
+    !app.window.pending.is_empty()
         && chat.can_send()
-        && app.selection.is_none()
-        && app.editing.is_none()
-        && app.recording.is_none()
+        && app.window.selection.is_none()
+        && app.window.editing.is_none()
+        && app.window.recording.is_none()
 }
 
 fn attachment_review(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> Option<bool> {
@@ -1602,14 +1602,14 @@ fn composer(app: &mut App, ui: &mut egui::Ui, chat: &Chat, review_send: Option<b
             // An upload already under way stays cancellable while messages are
             // selected or if the chat turns read-only.
             upload_strips(app, ui, &chat.id);
-            if let Some((selected_chat, selected)) = app.selection.clone()
+            if let Some((selected_chat, selected)) = app.window.selection.clone()
                 && selected_chat == chat.id
             {
                 selection_bar(app, ui, &chat.id, &selected);
                 return;
             }
             if app.blocklist.contains(&chat.id) {
-                if app.recording.is_some() {
+                if app.window.recording.is_some() {
                     widgets::raised(ui, &palette, composer_pill(&palette), |ui| recording_strip(app, ui));
                 }
                 ui.vertical_centered(|ui| {
@@ -1690,13 +1690,13 @@ fn composer(app: &mut App, ui: &mut egui::Ui, chat: &Chat, review_send: Option<b
                 .filter(|(unsent, _)| *unsent == chat.id)
                 .map(|(_, samples)| samples.len());
             if let Some(samples) = unsent_voice
-                && app.editing.is_none()
+                && app.window.editing.is_none()
             {
                 unsent_voice_strip(app, ui, samples);
             }
-            if app.editing.is_some() {
+            if app.window.editing.is_some() {
                 edit_strip(app, ui);
-            } else if let Some(reply_id) = app.reply_to.clone() {
+            } else if let Some(reply_id) = app.window.reply_to.clone() {
                 let quoted = app.reply_preview(&reply_id, &chat.id).cloned();
                 match quoted {
                     Some(quoted) => reply_strip(app, ui, &quoted),
@@ -1730,11 +1730,11 @@ fn composer(app: &mut App, ui: &mut egui::Ui, chat: &Chat, review_send: Option<b
                         ui.ctx().data_mut(|data| data.insert_temp(reply_strip_id(), strip.response.rect));
                         strip_gap(ui);
                     }
-                    None => app.reply_to = None,
+                    None => app.window.reply_to = None,
                 }
             }
             // Nearest the pill, under a reply. A caption goes without one.
-            if app.pending.is_empty() && app.recording.is_none() {
+            if app.window.pending.is_empty() && app.window.recording.is_none() {
                 link_preview_strip(app, ui);
             }
             app.prepare_composer_undo(ui.ctx());
@@ -1750,7 +1750,7 @@ fn composer(app: &mut App, ui: &mut egui::Ui, chat: &Chat, review_send: Option<b
                 };
                 (has_focus && typed(":"), has_focus && typed("@"))
             });
-            if app.recording.is_some() {
+            if app.window.recording.is_some() {
                 widgets::raised(ui, &palette, composer_pill(&palette), |ui| {
                     recording_strip(app, ui)
                 });
@@ -1798,8 +1798,8 @@ fn composer(app: &mut App, ui: &mut egui::Ui, chat: &Chat, review_send: Option<b
                 .round()
                 .max(COMPOSER_CONTROL);
             let button_width = if review_send.is_some() { 0.0 } else { line };
-            let view_once = app.editing.is_none()
-                && (app.pending_supports_view_once() || app.pending_view_once);
+            let view_once = app.window.editing.is_none()
+                && (app.pending_supports_view_once() || app.window.pending_view_once);
             let view_once_width = if view_once { COMPOSER_CONTROL + ui.spacing().item_spacing.x } else { 0.0 };
             let field_margin = ((line - line_height) / 2.0).round().max(0.0);
             // The text edit is at least one unrounded font row tall, a
@@ -1817,7 +1817,7 @@ fn composer(app: &mut App, ui: &mut egui::Ui, chat: &Chat, review_send: Option<b
                 .map(|wrap| {
                     let format =
                         egui::TextFormat::simple(theme::regular(BODY_SIZE), palette.text);
-                    layout_draft(ui, &app.composer, &format, palette.dim, wrap)
+                    layout_draft(ui, &app.window.composer, &format, palette.dim, wrap)
                         .0
                         .size()
                         .y
@@ -1841,12 +1841,12 @@ fn composer(app: &mut App, ui: &mut egui::Ui, chat: &Chat, review_send: Option<b
                 // The plus sits in the field's rounded left end, centred as
                 // the send button is in the right one.
                 ui.add_space((line / 2.0 - PLUS_EDGE / 2.0).max(0.0));
-                if app.editing.is_none() {
+                if app.window.editing.is_none() {
                     let tools = last_line(ui, line, |ui| theme::icon_button(
                         ui,
                         Icon::Plus,
                         22.0,
-                        if app.composer_tools_open {
+                        if app.window.composer_tools_open {
                             palette.accent
                         } else {
                             palette.secondary
@@ -1862,7 +1862,7 @@ fn composer(app: &mut App, ui: &mut egui::Ui, chat: &Chat, review_send: Option<b
                         ui,
                         Icon::Smile,
                         22.0,
-                        if app.picker.is_some() {
+                        if app.window.picker.is_some() {
                             palette.accent
                         } else {
                             palette.secondary
@@ -1870,13 +1870,13 @@ fn composer(app: &mut App, ui: &mut egui::Ui, chat: &Chat, review_send: Option<b
                         palette.text,
                         crate::i18n::gettext(app.locale, "Emoji, GIFs, and stickers").as_ref(),
                     )).tab_stop(Stop::Emoji);
-                    app.picker_anchor = Some(smile.rect);
+                    app.window.picker_anchor = Some(smile.rect);
                     if smile.clicked() {
-                        if app.composer_tools_open {
+                        if app.window.composer_tools_open {
                             app.actions.push(Action::SetComposerTools(false));
                         }
                         app.actions.push(Action::TogglePicker(emoji_button_tab(
-                            app.picker,
+                            app.window.picker,
                             app.settings.picker_tab,
                         )));
                     }
@@ -1947,10 +1947,10 @@ fn composer(app: &mut App, ui: &mut egui::Ui, chat: &Chat, review_send: Option<b
                                 );
                                 // An empty draft's hint and caret start where
                                 // the interface reads from.
-                                let composer_rtl = if app.composer.is_empty() {
+                                let composer_rtl = if app.window.composer.is_empty() {
                                     app.locale.rtl()
                                 } else {
-                                    crate::bidi::base_rtl(&app.composer)
+                                    crate::bidi::base_rtl(&app.window.composer)
                                 };
                                 let markers = palette.dim;
                                 let mut layouter = |ui: &egui::Ui,
@@ -1966,12 +1966,12 @@ fn composer(app: &mut App, ui: &mut egui::Ui, chat: &Chat, review_send: Option<b
                                 let caret_before = egui::TextEdit::load_state(ui.ctx(), id)
                                     .and_then(|state| state.cursor.char_range());
                                 let selection_before = caret_before.filter(|range| !range.is_empty());
-                                let hint = if app.pending.is_empty() {
+                                let hint = if app.window.pending.is_empty() {
                                     crate::i18n::gettext(app.locale, "Type a message")
                                 } else {
                                     crate::i18n::gettext(app.locale, "Add a caption")
                                 };
-                                let mut output = egui::TextEdit::multiline(&mut app.composer)
+                                let mut output = egui::TextEdit::multiline(&mut app.window.composer)
                                     .id(id)
                                     .frame(Frame::NONE.inner_margin(margin))
                                     .bidi_hint_text(ui, egui::RichText::new(&*hint)
@@ -2059,7 +2059,7 @@ fn composer(app: &mut App, ui: &mut egui::Ui, chat: &Chat, review_send: Option<b
                                 );
                                 let measured = layout_draft(
                                     ui,
-                                    &app.composer,
+                                    &app.window.composer,
                                     &format,
                                     markers,
                                     wrap,
@@ -2158,56 +2158,56 @@ fn composer(app: &mut App, ui: &mut egui::Ui, chat: &Chat, review_send: Option<b
                                     let cursor = output
                                         .cursor_range
                                         .map(|range| range.primary.index.0)
-                                        .unwrap_or_else(|| app.composer.chars().count());
+                                        .unwrap_or_else(|| app.window.composer.chars().count());
                                     if typed_colon
                                         && let Some(at) = standalone_trigger(
-                                            &app.composer,
+                                            &app.window.composer,
                                             cursor,
                                             ':',
                                         )
                                     {
-                                        app.picker = None;
-                                        app.emoji_start = Some(at);
-                                        app.emoji_selected = 0;
-                                        app.mention_start = None;
+                                        app.window.picker = None;
+                                        app.window.emoji_start = Some(at);
+                                        app.window.emoji_selected = 0;
+                                        app.window.mention_start = None;
                                     } else if typed_at
                                         && chat.is_group()
                                         && !chat.participants.is_empty()
                                         && let Some(at) = standalone_trigger(
-                                            &app.composer,
+                                            &app.window.composer,
                                             cursor,
                                             '@',
                                         )
                                     {
-                                        app.emoji_start = None;
-                                        app.mention_start = Some(at);
-                                        app.mention_selected = 0;
-                                    } else if app.emoji_start.is_some() {
-                                        app.emoji_selected = 0;
+                                        app.window.emoji_start = None;
+                                        app.window.mention_start = Some(at);
+                                        app.window.mention_selected = 0;
+                                    } else if app.window.emoji_start.is_some() {
+                                        app.window.emoji_selected = 0;
                                     }
                                 }
                                 let cursor = output
                                     .cursor_range
                                     .map(|range| range.primary.index.0)
-                                    .unwrap_or_else(|| app.composer.chars().count());
-                                if app.emoji_start.is_some()
-                                    && active_emoji(&app.composer, app.emoji_start, cursor).is_none()
+                                    .unwrap_or_else(|| app.window.composer.chars().count());
+                                if app.window.emoji_start.is_some()
+                                    && active_emoji(&app.window.composer, app.window.emoji_start, cursor).is_none()
                                 {
-                                    app.emoji_start = None;
+                                    app.window.emoji_start = None;
                                 }
-                                if app.mention_start.is_some()
-                                    && active_mention(&app.composer, app.mention_start, cursor)
+                                if app.window.mention_start.is_some()
+                                    && active_mention(&app.window.composer, app.window.mention_start, cursor)
                                         .is_none()
                                 {
-                                    app.mention_start = None;
+                                    app.window.mention_start = None;
                                 }
                                 // The composer waits for the image preview to
                                 // close before taking focus back.
-                                if app.focus_composer
-                                    && app.image_preview.is_none()
-                                    && app.sticker_view.is_none()
+                                if app.window.focus_composer
+                                    && app.window.image_preview.is_none()
+                                    && app.window.sticker_view.is_none()
                                 {
-                                    app.focus_composer = false;
+                                    app.window.focus_composer = false;
                                     response.request_focus();
                                 }
                             });
@@ -2219,18 +2219,18 @@ fn composer(app: &mut App, ui: &mut egui::Ui, chat: &Chat, review_send: Option<b
                         .tab_stop(Stop::ViewOnce)
                         .clicked()
                 {
-                    app.actions.push(Action::SetPendingViewOnce(!app.pending_view_once));
+                    app.actions.push(Action::SetPendingViewOnce(!app.window.pending_view_once));
                 }
-                let ready = !app.composer.trim().is_empty()
-                    || (!app.pending.is_empty() && app.editing.is_none())
-                    || (unsent_voice.is_some() && app.editing.is_none());
+                let ready = !app.window.composer.trim().is_empty()
+                    || (!app.window.pending.is_empty() && app.window.editing.is_none())
+                    || (unsent_voice.is_some() && app.window.editing.is_none());
                 let (fill, hover, icon) = if ready {
                     (palette.accent, palette.accent_hover, palette.on_accent)
                 } else {
                     (palette.surface, palette.surface_hover, palette.dim)
                 };
                 if review_send.is_none() {
-                last_line(ui, line, |ui| if !ready && app.editing.is_none() {
+                last_line(ui, line, |ui| if !ready && app.window.editing.is_none() {
                     // An empty composer changes the send button to record.
                     if theme::circle_button(
                         ui,
@@ -2247,7 +2247,7 @@ fn composer(app: &mut App, ui: &mut egui::Ui, chat: &Chat, review_send: Option<b
                         app.actions.push(Action::StartRecording);
                     }
                 } else {
-                    let icon_kind = if app.editing.is_some() {
+                    let icon_kind = if app.window.editing.is_some() {
                         Icon::Check
                     } else {
                         Icon::Send
@@ -2275,15 +2275,15 @@ fn composer(app: &mut App, ui: &mut egui::Ui, chat: &Chat, review_send: Option<b
             ui.ctx()
                 .data_mut(|data| data.insert_temp(composer_pill_id(), pill.response.rect));
             if (send_key || send_click)
-                && (!app.composer.trim().is_empty()
-                    || (!app.pending.is_empty() && app.editing.is_none()))
+                && (!app.window.composer.trim().is_empty()
+                    || (!app.window.pending.is_empty() && app.window.editing.is_none()))
             {
-                let text = std::mem::take(&mut app.composer);
-                if app.editing.is_some() || app.pending.is_empty() {
+                let text = std::mem::take(&mut app.window.composer);
+                if app.window.editing.is_some() || app.window.pending.is_empty() {
                     app.actions.push(Action::SendText {
                         chat: chat.id.clone(),
                         text,
-                        quoting: app.reply_to.clone(),
+                        quoting: app.window.reply_to.clone(),
                     });
                 } else {
                     app.actions.push(Action::SendPending {
@@ -2293,12 +2293,12 @@ fn composer(app: &mut App, ui: &mut egui::Ui, chat: &Chat, review_send: Option<b
                         caption: text,
                     });
                 }
-                app.focus_composer = true;
-            } else if (send_key || send_click) && unsent_voice.is_some() && app.editing.is_none() {
+                app.window.focus_composer = true;
+            } else if (send_key || send_click) && unsent_voice.is_some() && app.window.editing.is_none() {
                 // An empty composer with a refused voice message: Send tries
                 // that message again.
                 app.actions.push(Action::SendRecording);
-                app.focus_composer = true;
+                app.window.focus_composer = true;
             }
             if app.settings.show_shortcut_hints && review_send.is_none() {
                 let hint_text = if enter_sends {
@@ -2405,7 +2405,7 @@ pub(crate) fn composer_pill_id() -> egui::Id {
 
 /// The open chat's message list scroll offset and viewport height, as
 /// `(offset.y, height)`, as of its last frame: for tests that need them
-/// precisely. `App::at_bottom` covers ordinary UI checks.
+/// precisely. `Window::at_bottom` covers ordinary UI checks.
 pub(crate) fn scroll_metrics_id(chat: &ChatId) -> egui::Id {
     egui::Id::unique(("message-scroll-metrics", chat))
 }
@@ -2508,8 +2508,8 @@ fn composer_pill(palette: &Palette) -> Frame {
 /// documents or a location, or create a poll.
 fn composer_tools_menu(app: &mut App, chat: &Chat, plus: &egui::Response) {
     let id = plus.id.with("composer-tools");
-    let mut open = app.composer_tools_open;
-    let picker_open = app.picker.is_some();
+    let mut open = app.window.composer_tools_open;
+    let picker_open = app.window.picker.is_some();
     if plus.clicked() {
         open = !open;
         if open && picker_open {
@@ -2557,7 +2557,7 @@ fn composer_tools_menu(app: &mut App, chat: &Chat, plus: &egui::Response) {
                 }
             });
     }
-    if draw_open != app.composer_tools_open {
+    if draw_open != app.window.composer_tools_open {
         app.actions.push(Action::SetComposerTools(draw_open));
     }
 }
@@ -3006,7 +3006,7 @@ struct View<'a> {
     /// Whether this chat is selecting whole messages.
     selecting: bool,
     anchor: Option<&'a str>,
-    /// Open this message's context menu (`App::open_message_menu`).
+    /// Open this message's context menu (`Window::open_message_menu`).
     open_menu: Option<&'a str>,
     /// Ids of the starred messages of this chat, for the mark in the footer.
     starred: Option<&'a HashSet<String>>,
@@ -3367,13 +3367,13 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32) {
     let palette = app.palette;
     // Taken up front: `names_or` below borrows the rest of `app` for the
     // whole function, so a pending scroll must come out before that.
-    let pending_scroll = app.scroll_page.take();
+    let pending_scroll = app.window.scroll_page.take();
     // A scroll gesture that began over the messages stays with them when
     // the pointer drifts off (#274), taken here for the same reason.
-    let carried = app.scroll_route.take(crate::app::ScrollPane::Messages);
+    let carried = app.window.scroll_route.take(crate::app::ScrollPane::Messages);
     // An explicit jump (Ctrl+End, or the return-to-bottom button) must reach
     // the bottom even while a message bubble retains keyboard focus.
-    let scroll_forced = std::mem::take(&mut app.scroll_to_bottom_forced);
+    let scroll_forced = std::mem::take(&mut app.window.scroll_to_bottom_forced);
     // The message list's one-shot requests, taken for the same reason.
     let list_id = messages_list_id(&chat.id);
     // Whether focus last moved by keyboard. The list's focus takeover, its
@@ -3391,33 +3391,33 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32) {
     // with the pointer, focus stays where it was, so the page keys still
     // scroll the view.
     // Never under a dialog, whose own controls hold focus.
-    let composer_fallback = app.focus_composer
+    let composer_fallback = app.window.focus_composer
         && keyboard
         && !chat.can_send()
-        && app.selection.is_none()
-        && app.image_preview.is_none()
-        && app.dialog.is_none();
+        && app.window.selection.is_none()
+        && app.window.image_preview.is_none()
+        && app.window.dialog.is_none();
     // Declined with the pointer, the request is dropped, not left pending:
     // the field it names does not exist here, and a later Tab would
     // otherwise take it up and scroll the view to the current message.
     if composer_fallback || (!chat.can_send() && !keyboard) {
-        app.focus_composer = false;
+        app.window.focus_composer = false;
     }
     // A pass that draws the list hidden (the first after a chat opens is)
     // gives no widget focus: the request waits for the pass that shows it.
     let focus_list = if ui.is_visible() {
         let deferred = app
-            .list_focus_deferred
+            .window.list_focus_deferred
             .take()
             .is_some_and(|deferred| deferred == chat.id);
-        std::mem::take(&mut app.focus_messages) || composer_fallback || deferred
+        std::mem::take(&mut app.window.focus_messages) || composer_fallback || deferred
     } else {
         if composer_fallback {
-            app.list_focus_deferred = Some(chat.id.clone());
+            app.window.list_focus_deferred = Some(chat.id.clone());
         }
         false
     };
-    let mut reveal = std::mem::take(&mut app.reveal_cursor);
+    let mut reveal = std::mem::take(&mut app.window.reveal_cursor);
     // Check out the conversation while drawing rows and collecting actions.
     let mut conversation = app.conversations.remove(&chat.id).unwrap_or_default();
     // The row the reader was looking at when older history was asked for, and
@@ -3431,7 +3431,7 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32) {
     // names none, or a message that is gone. An album's item stands for its
     // row, which its first item draws.
     let cursor = app
-        .message_cursor
+        .window.message_cursor
         .get(&chat.id)
         .and_then(|id| {
             conversation
@@ -3507,16 +3507,16 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32) {
         poll_voting: &app.poll_voting,
         interactive_pending: &app.interactive_sending,
         selecting: app
-            .selection
+            .window.selection
             .as_ref()
             .is_some_and(|(selected_chat, _)| *selected_chat == chat.id),
         anchor: if conversation.loading_older || conversation.fetching_phone {
             None
         } else {
-            app.scroll_anchor.as_deref()
+            app.window.scroll_anchor.as_deref()
         },
         open_menu: app
-            .open_message_menu
+            .window.open_message_menu
             .as_ref()
             .filter(|(menu_chat, _)| *menu_chat == chat.id)
             .map(|(_, message)| message.as_str()),
@@ -3527,11 +3527,11 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32) {
             .get(&chat.id)
             .map_or(&[][..], |rows| rows.as_slice()),
         reaction: app
-            .reaction_target
+            .window.reaction_target
             .as_ref()
             .filter(|(id, _)| id == &chat.id)
             .map(|(_, message)| message.as_str()),
-        reaction_menu: app.reaction_beside_menu,
+        reaction_menu: app.window.reaction_beside_menu,
         reaction_emoji: &app.settings.reaction_emoji,
         keyboard_navigation: &keyboard_navigation,
         names_or: &names_or,
@@ -3540,10 +3540,10 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32) {
         avatars: &avatars,
         contacts: &app.contacts,
         now: crate::util::now(),
-        animate: app.window_focused,
+        animate: app.window.window_focused,
         hover_plays: true,
         motion_playing: app
-            .motion_playing
+            .window.motion_playing
             .as_ref()
             .filter(|(playing, _)| *playing == chat.id)
             .map(|(_, message)| message.as_str()),
@@ -3552,15 +3552,15 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32) {
         video: &app.video,
         // Whole-message exports are already formatted. Do not let the
         // text-selection annotator reinterpret them as drawn body text.
-        copy_rows: (!app.selection.as_ref().is_some_and(|(id, _)| *id == chat.id))
-            .then_some(app.copy_rows.as_ref()),
+        copy_rows: (!app.window.selection.as_ref().is_some_and(|(id, _)| *id == chat.id))
+            .then_some(app.window.copy_rows.as_ref()),
         download_progress: app.download_progress.get(&chat.id),
     };
     let mut actions = Vec::new();
     let mut anchored = false;
     // The first unread message is the count-th incoming one from the end.
     let divider = app
-        .unread_divider
+        .window.unread_divider
         .as_ref()
         .filter(|divider| divider.chat == chat.id)
         .and_then(|divider| {
@@ -3569,18 +3569,18 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32) {
         });
     let mut divider_placed = false;
     let selection: Option<Vec<String>> = app
-        .selection
+        .window.selection
         .as_ref()
         .filter(|(selected_chat, _)| *selected_chat == chat.id)
         .map(|(_, ids)| ids.clone());
     // A sweep over messages (#246) follows the pointer while the button is
     // held, whichever row took the press, and ends on release.
     let sweep = app
-        .sweep
+        .window.sweep
         .as_ref()
         .filter(|sweep| sweep.chat == chat.id)
         .map(|sweep| (sweep.anchor.clone(), sweep.to.clone()));
-    if app.sweep.is_some() && (sweep.is_none() || !ui.input(|input| input.pointer.primary_down())) {
+    if app.window.sweep.is_some() && (sweep.is_none() || !ui.input(|input| input.pointer.primary_down())) {
         actions.push(Action::EndSweep);
     }
     let sweep = sweep.filter(|_| ui.input(|input| input.pointer.primary_down()));
@@ -3590,13 +3590,13 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32) {
     let mut swept_to: Option<&str> = None;
     let mut first_row: Option<&str> = None;
     let scroll_to_bottom =
-        app.scroll_to_bottom && divider.as_ref().is_none_or(|(.., placed)| *placed);
+        app.window.scroll_to_bottom && divider.as_ref().is_none_or(|(.., placed)| *placed);
     // Stuck to the end as the frame starts: whatever the reader did before is
     // behind them, so reaching the top again takes a move of their own.
-    let stuck_to_end = app.scroll_to_bottom;
+    let stuck_to_end = app.window.scroll_to_bottom;
     // The message a quote or search result jumped to flashes once in view.
     let jump = app
-        .jump_highlight
+        .window.jump_highlight
         .clone()
         .filter(|jump| jump.chat == chat.id);
     let jump_since = std::cell::Cell::new(jump.as_ref().and_then(|jump| jump.since));
@@ -3739,13 +3739,13 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32) {
         keyboard_navigation.set(true);
     }
     // Except on the newest message the keys took the view to the true
-    // bottom (`App::cursor_followed`), or in a list with no cursor of its
+    // bottom (`Window::cursor_followed`), or in a list with no cursor of its
     // own, which stands on the newest: there the pin holds as it does after
     // the return-to-bottom button, so new messages are followed.
     let hold_bottom = list_focused
         && keyboard
-        && app.message_cursor.get(&chat.id).is_none_or(|id| {
-            app.cursor_followed
+        && app.window.message_cursor.get(&chat.id).is_none_or(|id| {
+            app.window.cursor_followed
                 .as_ref()
                 .is_some_and(|(followed_chat, followed)| {
                     *followed_chat == chat.id && followed == id
@@ -3753,7 +3753,7 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32) {
         });
     let mut active_row = None;
     let mut cursor_drawn = false;
-    let route_owner = app.scroll_route.owner();
+    let route_owner = app.window.scroll_route.owner();
     let wheel_over_list = ui.input(|input| {
         (input.smooth_scroll_delta.y != 0.0
             || (route_owner == Some(crate::app::ScrollPane::Messages)
@@ -3820,7 +3820,7 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32) {
                     (viewport.top() - ui.max_rect().top()).max(0.0),
                 );
             });
-            *app.selection_view.lock().unwrap_or_else(|p| p.into_inner()) = Some(viewport);
+            *app.window.selection_view.lock().unwrap_or_else(|p| p.into_inner()) = Some(viewport);
             if carried != 0.0 {
                 ui.scroll_with_delta_animation(
                     vec2(0.0, carried),
@@ -4772,7 +4772,7 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32) {
                 ui.ctx().request_repaint();
             }
         });
-    app.scroll_route
+    app.window.scroll_route
         .place(crate::app::ScrollPane::Messages, output.inner_rect);
     ui.ctx().data_mut(|data| match text_selection {
         Some(span) => {
@@ -4839,7 +4839,7 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32) {
     // the day chip above it may come or go with the page without moving it;
     // a row skipped far from the view falls back to its row top, which its
     // space still places.
-    if app.scroll_anchor.is_some() {
+    if app.window.scroll_anchor.is_some() {
         // A jump of the reader's own wins over holding the previous place.
         conversation.keep_place = None;
     } else if let Some(id) = &keep_place {
@@ -4941,29 +4941,29 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32) {
         key_scroll = None;
         if scroll.kind == Scroll::Bottom {
             // Keep later messages pinned, as Ctrl+End already does.
-            app.scroll_to_bottom = true;
+            app.window.scroll_to_bottom = true;
         }
     }
     conversation.key_scroll = key_scroll;
     app.conversations
         .insert(chat.id.clone(), std::mem::take(&mut conversation));
-    app.at_bottom = at_bottom;
-    if app.scroll_to_bottom
+    app.window.at_bottom = at_bottom;
+    if app.window.scroll_to_bottom
         && (reader_scrolled || (keyboard_navigation.get() && !scroll_forced && !hold_bottom))
     {
-        app.scroll_to_bottom = false;
+        app.window.scroll_to_bottom = false;
     }
     if divider_placed {
         if let Some(divider) = app
-            .unread_divider
+            .window.unread_divider
             .as_mut()
             .filter(|divider| divider.chat == chat.id)
         {
             divider.placed = true;
         }
-        app.scroll_to_bottom = false;
+        app.window.scroll_to_bottom = false;
     }
-    if let Some(jump) = &mut app.jump_highlight
+    if let Some(jump) = &mut app.window.jump_highlight
         && jump.chat == chat.id
     {
         jump.since = jump_since.get();
@@ -4971,21 +4971,21 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32) {
             .since
             .is_some_and(|since| time - since > JumpHighlight::DURATION)
         {
-            app.jump_highlight = None;
+            app.window.jump_highlight = None;
         }
     }
     if anchored {
-        app.scroll_anchor = None;
+        app.window.scroll_anchor = None;
         // The message the reader jumped to wins over the unread divider,
         // which would otherwise scroll away from it on the next frame.
         if let Some(divider) = app
-            .unread_divider
+            .window.unread_divider
             .as_mut()
             .filter(|divider| divider.chat == chat.id)
         {
             divider.placed = true;
         }
-    } else if let Some(anchor) = app.scroll_anchor.clone()
+    } else if let Some(anchor) = app.window.scroll_anchor.clone()
         && !loading
         && !fetching
         && !app
@@ -4999,11 +4999,11 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32) {
     {
         // Keep the anchor when the first page is still loading. Event::Messages
         // will request it again.
-        app.scroll_anchor = None;
+        app.window.scroll_anchor = None;
     }
     // egui's focus, not the response's: that one also asks for the window's
     // focus, and the list keeps its place while the window is away.
-    app.messages_focused = ui.memory(|memory| memory.has_focus(list_id));
+    app.window.messages_focused = ui.memory(|memory| memory.has_focus(list_id));
     // A current message too far away to be laid out is reached as a jump is:
     // the anchor lays out every row and centres it. Its node exists only
     // from then on, so it becomes the active descendant then, not now. The
@@ -5012,10 +5012,10 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32) {
     // the message.
     if reveal
         && !cursor_drawn
-        && app.scroll_anchor.is_none()
+        && app.window.scroll_anchor.is_none()
         && let Some(id) = cursor_id
     {
-        app.scroll_anchor = Some(id);
+        app.window.scroll_anchor = Some(id);
         ui.ctx()
             .request_discard("lay out the current message far from the view");
     }
@@ -5052,7 +5052,7 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32) {
     app.actions.extend(actions);
     if edge_scrolled_up {
         // Scrolling up releases stick-to-bottom.
-        app.scroll_to_bottom = false;
+        app.window.scroll_to_bottom = false;
     }
     // Show a return-to-bottom button while reading older messages.
     if !at_bottom {
@@ -5937,8 +5937,8 @@ fn transcript_row(
 /// Copies whole selected messages, including rows outside the viewport, in
 /// conversation order rather than the order in which they were selected.
 pub(super) fn selected_text(app: &App) -> Option<String> {
-    let (chat, selected) = app.selection.as_ref()?;
-    if app.open_chat.as_ref() != Some(chat) {
+    let (chat, selected) = app.window.selection.as_ref()?;
+    if app.window.open_chat.as_ref() != Some(chat) {
         return None;
     }
     let conversation = app.conversations.get(chat)?;
@@ -8567,7 +8567,7 @@ pub(crate) fn list_menu(
         voice_speed: app.voice_speed_in(Some(&chat.id)),
         video: &app.video,
         account_receipts_off: app.account_receipts_off,
-        copy_rows: Some(app.copy_rows.as_ref()),
+        copy_rows: Some(app.window.copy_rows.as_ref()),
         download_progress: app.download_progress.get(&chat.id),
         selecting: false,
         motion_playing: None,
@@ -14085,7 +14085,7 @@ fn recording_strip(app: &mut App, ui: &mut egui::Ui) {
     use crate::audio::State;
     let palette = app.palette;
     let locale = app.locale;
-    let (elapsed, levels, listening, paused, playback) = match app.recording.as_ref() {
+    let (elapsed, levels, listening, paused, playback) = match app.window.recording.as_ref() {
         Some(recorder) => (
             recorder.elapsed(),
             recorder.levels(),
@@ -14398,7 +14398,7 @@ fn selection_bar(app: &mut App, ui: &mut egui::Ui, chat: &str, selected: &[Strin
                 .inner;
             // Demo/test: hold this menu open for a screenshot.
             #[cfg(any(test, feature = "demo"))]
-            if app.open_selection_delete_menu {
+            if app.window.open_selection_delete_menu {
                 egui::Popup::open_id(ui.ctx(), delete.id.with("popup"));
             }
             let can_revoke = app.conversations.get(chat).is_some_and(|conversation| {
@@ -16662,7 +16662,7 @@ END:VCARD"
             voice_speed: app.settings.voice_speed,
             video: &app.video,
             account_receipts_off: false,
-            copy_rows: Some(app.copy_rows.as_ref()),
+            copy_rows: Some(app.window.copy_rows.as_ref()),
             download_progress: None,
             selecting: false,
             motion_playing: None,
@@ -17685,7 +17685,7 @@ mod reaction_tests {
             voice_speed: app.settings.voice_speed,
             video: &app.video,
             account_receipts_off: false,
-            copy_rows: Some(app.copy_rows.as_ref()),
+            copy_rows: Some(app.window.copy_rows.as_ref()),
             download_progress: None,
             selecting: false,
             motion_playing: None,
@@ -17922,7 +17922,7 @@ mod reaction_tests {
 /// and keyboard users as a checkbox, even though it is drawn as an icon.
 fn view_once_button(app: &App, ui: &mut egui::Ui) -> egui::Response {
     let palette = app.palette;
-    let selected = app.pending_view_once;
+    let selected = app.window.pending_view_once;
     let (rect, response) = ui.allocate_exact_size(Vec2::splat(COMPOSER_CONTROL), Sense::click());
     theme::reveal_focus(&response);
     theme::focus_outline(ui, response.id, rect, COMPOSER_CONTROL / 2.0);

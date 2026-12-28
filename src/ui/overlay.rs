@@ -98,18 +98,18 @@ fn handed_back_id() -> Id {
 
 fn current(app: &App) -> Option<Overlay> {
     // The cropper covers everything, and takes the keys first.
-    if app.picture_edit.is_some() {
+    if app.window.picture_edit.is_some() {
         Some(Overlay::Editor)
-    } else if app.image_preview.is_some() {
+    } else if app.window.image_preview.is_some() {
         Some(Overlay::Viewer)
-    } else if app.sticker_view.is_some() {
+    } else if app.window.sticker_view.is_some() {
         Some(Overlay::Sticker)
-    } else if let Some(dialog) = &app.dialog {
+    } else if let Some(dialog) = &app.window.dialog {
         Some(Overlay::Dialog(dialog.clone()))
-    } else if app.reaction_target.is_some() {
+    } else if app.window.reaction_target.is_some() {
         Some(Overlay::Reactions)
     } else {
-        app.picker.map(|_| Overlay::Picker)
+        app.window.picker.map(|_| Overlay::Picker)
     }
 }
 
@@ -160,12 +160,12 @@ pub fn settle(app: &mut App, ctx: &egui::Context) {
         && before.followed
         && followed(ctx)
         && before.overlay.returns()
-        && before.chat == app.open_chat
-        && before.page == app.page
+        && before.chat == app.window.open_chat
+        && before.page == app.window.page
         && let Some(opener) = before.opener
         && ctx.viewport(|viewport| viewport.this_pass.widgets.contains(opener))
     {
-        app.focus_composer = false;
+        app.window.focus_composer = false;
         ctx.memory_mut(|memory| memory.request_focus(opener));
         ctx.data_mut(|data| data.insert_temp(returned_id(), opener));
     }
@@ -173,7 +173,7 @@ pub fn settle(app: &mut App, ctx: &egui::Context) {
     // later, once its size is read, with no key or click in that frame.
     let follows = |overlay: &Overlay, app: &mut App| match overlay {
         Overlay::Editor => app
-            .picture_edit_followed
+            .window.picture_edit_followed
             .take()
             .unwrap_or_else(|| followed(ctx)),
         _ => followed(ctx),
@@ -203,8 +203,8 @@ pub fn settle(app: &mut App, ctx: &egui::Context) {
                 followed: follows(&overlay, app),
                 overlay,
                 opener,
-                chat: app.open_chat.clone(),
-                page: app.page.clone(),
+                chat: app.window.open_chat.clone(),
+                page: app.window.page.clone(),
                 entered: false,
             }
         }

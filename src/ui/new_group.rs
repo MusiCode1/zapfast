@@ -168,7 +168,7 @@ fn member_picker(app: &mut App, ui: &mut egui::Ui, members: &[String], adding: b
         app.locale,
         &palette,
         egui::Id::unique("new-chat-search"),
-        &mut app.new_chat_search,
+        &mut app.window.new_chat_search,
         &hint,
         width,
     );
@@ -180,7 +180,7 @@ fn member_picker(app: &mut App, ui: &mut egui::Ui, members: &[String], adding: b
     }
     theme::reveal_focus_in(ui, &search);
     ui.add_space(4.0);
-    let needle = crate::util::search_key(app.new_chat_search.trim());
+    let needle = crate::util::search_key(app.window.new_chat_search.trim());
     let mut contacts = super::dialogs::contact_choices(app, &needle);
     if let Some(draft) = app.new_group.as_ref() {
         // Adding offers only people outside the group.

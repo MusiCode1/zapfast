@@ -77,8 +77,8 @@ pub(crate) fn thumbnail_uri(chat: &str, id: &str) -> String {
 /// the lock and login screens included, so a closed panel's pictures do
 /// not wait for the chats to be drawn again.
 pub fn release_thumbnails(app: &mut App, ctx: &egui::Context) {
-    for uri in std::mem::take(&mut app.info_released) {
-        app.info_textures.remove(&uri);
+    for uri in std::mem::take(&mut app.window.info_released) {
+        app.window.info_textures.remove(&uri);
         crate::image_cache::forget(ctx, &uri);
     }
 }
@@ -90,7 +90,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) -> Option<Rect> {
     if !app.info_visible() {
         ui.ctx().data_mut(|data| data.remove::<bool>(docked_id()));
         // The thumbnails go with the panel, not with the resident window.
-        for uri in std::mem::take(&mut app.info_textures) {
+        for uri in std::mem::take(&mut app.window.info_textures) {
             crate::image_cache::forget(ui.ctx(), &uri);
         }
         return None;
@@ -142,7 +142,7 @@ pub fn docked_id() -> egui::Id {
 /// The panel's contents. Over a narrow conversation (`overlay`) an item
 /// that goes to a message closes the panel, so the message can be seen.
 fn contents(app: &mut App, ui: &mut egui::Ui, overlay: bool) {
-    let (chat, view) = match &app.info {
+    let (chat, view) = match &app.window.info {
         Some(info) => (info.chat.clone(), info.view),
         None => return,
     };
@@ -339,7 +339,7 @@ fn overview(app: &mut App, ui: &mut egui::Ui, id: &str, overlay: bool) {
         crate::i18n::gettext(app.locale, "Contact info")
     };
     // As a page of its own, the panel goes back to the chat it covers.
-    let (icon, close, action) = if app.info.as_ref().is_some_and(|info| info.back_to.is_some()) {
+    let (icon, close, action) = if app.window.info.as_ref().is_some_and(|info| info.back_to.is_some()) {
         (
             Icon::ChevronLeft,
             crate::i18n::gettext(app.locale, "Back"),
@@ -395,14 +395,14 @@ fn identity(app: &mut App, ui: &mut egui::Ui, shown: &Shown, overlay: bool) {
     let mine = app.me.as_deref() == Some(id);
     let editable = shown.phone.is_some() && !mine;
     // Saving or cancelling leaves the editor buffer checked out.
-    let mut editing = app.contact_edit.take().filter(|_| editable);
+    let mut editing = app.window.contact_edit.take().filter(|_| editable);
     let mut saved = None;
     let mut leave = false;
     // A group's name and photo, when WhatsApp lets us change them. Nothing is
     // offered while a change is on its way.
     let saving = app.group_saving.contains(id);
     let group_editable = shown.can_edit_info && !saving;
-    let mut renaming = app.group_name_edit.take().filter(|_| group_editable);
+    let mut renaming = app.window.group_name_edit.take().filter(|_| group_editable);
     let mut group_action = None;
     ui.vertical_centered(|ui| {
         if group_editable {
@@ -566,7 +566,7 @@ fn identity(app: &mut App, ui: &mut egui::Ui, shown: &Shown, overlay: bool) {
                 ui.set_width(row);
                 super::mirror::in_place(ui, |ui| {
                     ui.add(egui::Checkbox::new(
-                        &mut app.new_contact_to_phone,
+                        &mut app.window.new_contact_to_phone,
                         crate::bidi::atom(&*to_phone),
                     ))
                 })
@@ -690,7 +690,7 @@ fn identity(app: &mut App, ui: &mut egui::Ui, shown: &Shown, overlay: bool) {
             }
             // Demo/test: hold this menu open for a screenshot.
             #[cfg(any(test, feature = "demo"))]
-            if can_change && app.open_timer_menu.as_deref() == Some(id) {
+            if can_change && app.window.open_timer_menu.as_deref() == Some(id) {
                 egui::Popup::open_id(ui.ctx(), response.id.with("popup"));
             }
             let choices = [
@@ -739,17 +739,17 @@ fn identity(app: &mut App, ui: &mut egui::Ui, shown: &Shown, overlay: bool) {
             id: id.to_owned(),
             first,
             last,
-            to_phone: app.new_contact_to_phone,
+            to_phone: app.window.new_contact_to_phone,
         });
     }
-    app.contact_edit = editing;
-    app.group_name_edit = renaming;
+    app.window.contact_edit = editing;
+    app.window.group_name_edit = renaming;
     if let Some(action) = group_action {
         app.actions.push(action);
     }
     ui.add_space(4.0);
     actions(app, ui, shown, mine, editable);
-    let describing = app.group_description_edit.take().filter(|_| group_editable);
+    let describing = app.window.group_description_edit.take().filter(|_| group_editable);
     if let Some(mut draft) = describing {
         ui.add_space(8.0);
         match group_description_field(app, ui, &mut draft) {
@@ -758,7 +758,7 @@ fn identity(app: &mut App, ui: &mut egui::Ui, shown: &Shown, overlay: bool) {
                 description: draft,
             }),
             Some(false) => app.actions.push(Action::CloseGroupDescription),
-            None => app.group_description_edit = Some(draft),
+            None => app.window.group_description_edit = Some(draft),
         }
     } else if group_editable && shown.description.is_none() {
         ui.add_space(8.0);
@@ -795,7 +795,7 @@ fn identity(app: &mut App, ui: &mut egui::Ui, shown: &Shown, overlay: bool) {
         // A long description shows its first lines and Read more, which
         // opens the rest in place, so the media and the members stay close
         // under it without a scroll of its own inside the panel's.
-        let lines = (!app.info_expanded.description).then_some(DESCRIPTION_LINES);
+        let lines = (!app.window.info_expanded.description).then_some(DESCRIPTION_LINES);
         let (url, clamped) = linked_text(ui, &palette, description, 13.5, lines);
         if let Some(url) = url {
             app.actions.push(Action::OpenUrl(url));
@@ -806,7 +806,7 @@ fn identity(app: &mut App, ui: &mut egui::Ui, shown: &Shown, overlay: bool) {
             ui.ctx()
                 .data_mut(|data| data.insert_temp(read_more_id(), more.rect));
             if more.clicked() {
-                app.info_expanded.description = true;
+                app.window.info_expanded.description = true;
             }
         }
     }
@@ -1095,7 +1095,7 @@ impl MemberList {
 /// Take the list for the frame rather than clone it. The member rows only
 /// push actions; put the list back in `app.info_members` after drawing.
 fn take_members(app: &mut App, id: &str) -> MemberList {
-    if let Some(list) = app.info_members.take()
+    if let Some(list) = app.window.info_members.take()
         && list.chat == id
     {
         return list;
@@ -1217,7 +1217,7 @@ fn member_row_ltr(
         {
             ui.ctx()
                 .data_mut(|data| data.insert_temp(member_menu_id(member), hit));
-            if app.open_member_menu.as_deref() == Some(member) {
+            if app.window.open_member_menu.as_deref() == Some(member) {
                 egui::Popup::open_id(ui.ctx(), more.id.with("popup"));
             }
         }
@@ -1349,7 +1349,7 @@ fn members(app: &mut App, ui: &mut egui::Ui, shown: &Shown) {
         }
     });
     let more = members.rows.len().saturating_sub(MEMBERS_SHOWN);
-    app.info_members = Some(members);
+    app.window.info_members = Some(members);
     if more > 0 {
         ui.add_space(4.0);
         let label = crate::i18n::ngettext(
@@ -1360,8 +1360,8 @@ fn members(app: &mut App, ui: &mut egui::Ui, shown: &Shown) {
         )
         .replace("{}", &more.to_string());
         let response = nav_row(app, ui, Icon::Users, &label, VIEW_MEMBERS_STOP);
-        if app.info_focus == Some(InfoFocus::MembersRow) {
-            app.info_focus = None;
+        if app.window.info_focus == Some(InfoFocus::MembersRow) {
+            app.window.info_focus = None;
             response.request_focus();
         }
         ui.ctx()
@@ -1389,9 +1389,9 @@ fn members_view(app: &mut App, ui: &mut egui::Ui, chat: &str) {
     let locale = app.locale;
     let back = crate::i18n::gettext(locale, "Back");
     let title = crate::i18n::gettext(locale, "Members");
-    let focus_back = app.info_focus == Some(InfoFocus::Back);
+    let focus_back = app.window.info_focus == Some(InfoFocus::Back);
     if focus_back {
-        app.info_focus = None;
+        app.window.info_focus = None;
     }
     header(
         app,
@@ -1415,7 +1415,7 @@ fn members_view(app: &mut App, ui: &mut egui::Ui, chat: &str) {
         .show(ui, |ui| {
             let hint = crate::i18n::gettext(locale, "Search name or number");
             let width = ui.available_width();
-            let mut search = std::mem::take(&mut app.info_member_search);
+            let mut search = std::mem::take(&mut app.window.info_member_search);
             widgets::search_field(
                 ui,
                 locale,
@@ -1426,10 +1426,10 @@ fn members_view(app: &mut App, ui: &mut egui::Ui, chat: &str) {
                 width,
             )
             .tab_stop(Stop::InfoControl(MEMBER_SEARCH_STOP));
-            app.info_member_search = search;
+            app.window.info_member_search = search;
         });
     ui.add_space(8.0);
-    members.filter(&app.info_member_search);
+    members.filter(&app.window.info_member_search);
     let shown = members.shown();
     #[cfg(any(test, feature = "demo"))]
     ui.ctx()
@@ -1462,7 +1462,7 @@ fn members_view(app: &mut App, ui: &mut egui::Ui, chat: &str) {
                     });
             });
     }
-    app.info_members = Some(members);
+    app.window.info_members = Some(members);
     picks.apply(app, chat);
 }
 
@@ -1505,7 +1505,7 @@ fn common_groups(app: &mut App, ui: &mut egui::Ui, groups: &[(String, String)]) 
         palette.secondary,
     );
     ui.add_space(4.0);
-    let expanded = app.info_expanded.common_groups;
+    let expanded = app.window.info_expanded.common_groups;
     let listed = if expanded {
         groups.len()
     } else {
@@ -1524,8 +1524,8 @@ fn common_groups(app: &mut App, ui: &mut egui::Ui, groups: &[(String, String)]) 
             let slot = u8::try_from(index).unwrap_or(u8::MAX);
             let stop = Stop::InfoControl(GROUPS_STOP.saturating_add(slot));
             let response = response.tab_stop(stop);
-            if app.info_focus == Some(InfoFocus::CommonGroup(index)) {
-                app.info_focus = None;
+            if app.window.info_focus == Some(InfoFocus::CommonGroup(index)) {
+                app.window.info_focus = None;
                 response.request_focus();
             }
             theme::reveal_focus(&response);
@@ -1584,10 +1584,10 @@ fn common_groups(app: &mut App, ui: &mut egui::Ui, groups: &[(String, String)]) 
         ui.ctx()
             .data_mut(|data| data.insert_temp(view_common_groups_id(), response.rect));
         if response.clicked() {
-            app.info_expanded.common_groups = true;
+            app.window.info_expanded.common_groups = true;
             // The keyboard moves on to the first group it brought in.
             if response.has_focus() {
-                app.info_focus = Some(InfoFocus::CommonGroup(listed));
+                app.window.info_focus = Some(InfoFocus::CommonGroup(listed));
             }
         }
     }
@@ -1603,8 +1603,8 @@ fn common_groups(app: &mut App, ui: &mut egui::Ui, groups: &[(String, String)]) 
 fn media_row(app: &mut App, ui: &mut egui::Ui, chat: &str, overlay: bool) {
     let palette = app.palette;
     // Taken for the frame rather than cloned: the cells only push actions.
-    let listing = app.info_media.take();
-    let uris = std::mem::take(&mut app.info_uris);
+    let listing = app.window.info_media.take();
+    let uris = std::mem::take(&mut app.window.info_uris);
     let shown = listing.as_ref().filter(|media| media.chat == chat);
     let count = shown.map(|media| {
         (
@@ -1614,8 +1614,8 @@ fn media_row(app: &mut App, ui: &mut egui::Ui, chat: &str, overlay: bool) {
     });
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 36.0), Sense::click());
     let response = response.tab_stop(Stop::InfoControl(MEDIA_ROW_STOP));
-    if app.info_focus == Some(InfoFocus::MediaRow) {
-        app.info_focus = None;
+    if app.window.info_focus == Some(InfoFocus::MediaRow) {
+        app.window.info_focus = None;
         response.request_focus();
     }
     theme::reveal_focus(&response);
@@ -1676,7 +1676,7 @@ fn media_row(app: &mut App, ui: &mut egui::Ui, chat: &str, overlay: bool) {
         app.actions
             .push(Action::ShowInfo(InfoView::Media(MediaTab::Media)));
     }
-    if app.info_media_failed {
+    if app.window.info_media_failed {
         failure_line(app, ui);
     }
     if let Some(media) = shown
@@ -1699,8 +1699,8 @@ fn media_row(app: &mut App, ui: &mut egui::Ui, chat: &str, overlay: bool) {
             }
         });
     }
-    app.info_uris = uris;
-    app.info_media = listing;
+    app.window.info_uris = uris;
+    app.window.info_media = listing;
 }
 
 /// Says the listing could not be made, with a button that asks again.
@@ -1733,9 +1733,9 @@ fn media_view(app: &mut App, ui: &mut egui::Ui, chat: &str, tab: MediaTab, overl
     let palette = app.palette;
     let back = crate::i18n::gettext(app.locale, "Back");
     let title = media_title(app);
-    let focus_back = app.info_focus == Some(InfoFocus::Back);
+    let focus_back = app.window.info_focus == Some(InfoFocus::Back);
     if focus_back {
-        app.info_focus = None;
+        app.window.info_focus = None;
     }
     header(
         app,
@@ -1747,8 +1747,8 @@ fn media_view(app: &mut App, ui: &mut egui::Ui, chat: &str, tab: MediaTab, overl
         focus_back,
     );
     // Taken for the frame rather than cloned: the rows only push actions.
-    let listing = app.info_media.take();
-    let uris = std::mem::take(&mut app.info_uris);
+    let listing = app.window.info_media.take();
+    let uris = std::mem::take(&mut app.window.info_uris);
     let shown = listing.as_ref().filter(|media| media.chat == chat);
     Frame::new()
         .inner_margin(Margin::symmetric(MARGIN as i8, 10))
@@ -1796,21 +1796,21 @@ fn media_view(app: &mut App, ui: &mut egui::Ui, chat: &str, tab: MediaTab, overl
                 MediaTab::Links => links_list(app, ui, media),
             }
         }
-        None if app.info_media_failed => {
+        None if app.window.info_media_failed => {
             ui.add_space(24.0);
             ui.horizontal(|ui| {
                 ui.add_space(MARGIN);
                 failure_line(app, ui);
             });
         }
-        None if app.info_media_pending => {
+        None if app.window.info_media_pending => {
             ui.add_space(32.0);
             ui.vertical_centered(|ui| theme::spinner(ui, 22.0, palette.secondary));
         }
         None => {}
     }
-    app.info_uris = uris;
-    app.info_media = listing;
+    app.window.info_uris = uris;
+    app.window.info_media = listing;
 }
 
 /// The chat's pictures and videos, newest first, in square cells as wide as
@@ -2257,7 +2257,7 @@ fn invite_link(app: &mut App, ui: &mut egui::Ui, id: &str, can_reset: bool) {
     let palette = app.palette;
     let locale = app.locale;
     let state = app
-        .info_invite
+        .window.info_invite
         .as_ref()
         .filter(|(chat, _)| chat == id)
         .map(|(_, state)| state.clone());
@@ -2407,9 +2407,9 @@ fn permissions_view(app: &mut App, ui: &mut egui::Ui, chat: &str) {
     let locale = app.locale;
     let back = crate::i18n::gettext(locale, "Back");
     let title = crate::i18n::gettext(locale, "Group permissions");
-    let focus_back = app.info_focus == Some(InfoFocus::Back);
+    let focus_back = app.window.info_focus == Some(InfoFocus::Back);
     if focus_back {
-        app.info_focus = None;
+        app.window.info_focus = None;
     }
     header(
         app,
@@ -3187,7 +3187,7 @@ mod tests {
         );
         first.filter("22");
         assert_eq!(first.row(0).0, "22@s.whatsapp.net");
-        app.info_members = Some(first);
+        app.window.info_members = Some(first);
         let mut other = crate::model::Chat::new("2@g.us".into(), "Other".into());
         other.participants.push("221@s.whatsapp.net".into());
         app.chats.push(other);

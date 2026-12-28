@@ -30,7 +30,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         );
     let response = panel.show(ui, |ui| {
         // With no search under it, the Updates header meets its rows.
-        if app.page == Page::Updates {
+        if app.window.page == Page::Updates {
             ui.spacing_mut().item_spacing.y = 0.0;
         }
         header(app, ui);
@@ -66,11 +66,11 @@ pub fn full_show(app: &mut App, ui: &mut egui::Ui) {
 /// What the list pane holds under its header: the chats, or on the Calls
 /// tab the call history or the new-call list.
 fn body(app: &mut App, ui: &mut egui::Ui) {
-    if app.page == Page::Calls {
+    if app.window.page == Page::Calls {
         super::calls::list(app, ui);
-    } else if app.page == Page::Updates {
+    } else if app.window.page == Page::Updates {
         super::updates::list(app, ui);
-    } else if app.page == Page::Communities {
+    } else if app.window.page == Page::Communities {
         super::communities::list(app, ui);
     } else {
         list(app, ui);
@@ -198,9 +198,9 @@ fn header(app: &mut App, ui: &mut egui::Ui) {
                     // The title measures its room from the buttons and the
                     // caption buttons' room after them.
                     let buttons_width = header_buttons_width(ui, &buttons) + end_room;
-                    if app.page == Page::Calls && app.new_call {
+                    if app.window.page == Page::Calls && app.new_call {
                         new_call_header(app, ui, 20.0, buttons_width);
-                    } else if app.page != Page::Calls && app.show_all_unread {
+                    } else if app.window.page != Page::Calls && app.show_all_unread {
                         if theme::icon_button(
                             ui,
                             super::mirror::icon(Icon::ArrowLeft, rtl),
@@ -221,7 +221,7 @@ fn header(app: &mut App, ui: &mut egui::Ui) {
                             palette.text,
                             buttons_width,
                         );
-                    } else if app.page != Page::Calls && app.show_starred {
+                    } else if app.window.page != Page::Calls && app.show_starred {
                         if theme::icon_button(
                             ui,
                             super::mirror::icon(Icon::ArrowLeft, rtl),
@@ -242,7 +242,7 @@ fn header(app: &mut App, ui: &mut egui::Ui) {
                             palette.text,
                             buttons_width,
                         );
-                    } else if app.page == Page::Chats && (app.show_archived || app.locked_folder) {
+                    } else if app.window.page == Page::Chats && (app.show_archived || app.locked_folder) {
                         if theme::icon_button(
                             ui,
                             super::mirror::icon(Icon::ArrowLeft, rtl),
@@ -275,7 +275,7 @@ fn header(app: &mut App, ui: &mut egui::Ui) {
                         // rail beside the list.
                         header_title(
                             ui,
-                            &tab_title(app, &app.page),
+                            &tab_title(app, &app.window.page),
                             theme::bold(20.0),
                             palette.text,
                             buttons_width,
@@ -293,7 +293,7 @@ fn header(app: &mut App, ui: &mut egui::Ui) {
             // Updates and every account's unread chats have no search or
             // chips: the header ends with its row, as tall as the chat
             // header beside it, and the rows start under it.
-            if app.page != Page::Updates && !every_accounts_unread(app) {
+            if app.window.page != Page::Updates && !every_accounts_unread(app) {
                 ui.add_space(6.0);
                 search_and_filters(app, ui);
             }
@@ -305,7 +305,7 @@ const HEADER_BOTTOM: f32 = 8.0;
 
 /// Whether the list column shows every account's unread chats.
 fn every_accounts_unread(app: &App) -> bool {
-    app.page != Page::Calls && app.show_all_unread
+    app.window.page != Page::Calls && app.show_all_unread
 }
 
 /// The header's title beside our avatar: the tab the list shows.
@@ -352,7 +352,7 @@ fn new_call_header(app: &mut App, ui: &mut egui::Ui, title: f32, buttons: f32) {
 fn search_and_filters(app: &mut App, ui: &mut egui::Ui) {
     let palette = app.palette;
     let width = ui.available_width();
-    if app.page == Page::Communities {
+    if app.window.page == Page::Communities {
         let mut text = app.communities_search.clone();
         let hint = crate::i18n::gettext(app.locale, "Search communities or groups");
         widgets::search_field(
@@ -368,7 +368,7 @@ fn search_and_filters(app: &mut App, ui: &mut egui::Ui) {
         app.communities_search = text;
         return;
     }
-    if app.page == Page::Calls {
+    if app.window.page == Page::Calls {
         let hint = crate::i18n::gettext(app.locale, "Search name or number");
         let (id, mut text) = if app.new_call {
             ("new-call-search", app.new_call_search.clone())
@@ -458,11 +458,11 @@ fn header_buttons(ctx: &egui::Context, calls: bool) -> Vec<HeaderButton> {
 /// The buttons the list header draws for what it shows: none over the
 /// new-call list or the starred messages, whose Back leads out of them.
 fn list_header_buttons(app: &App, ctx: &egui::Context) -> Vec<HeaderButton> {
-    if app.page == Page::Communities {
+    if app.window.page == Page::Communities {
         return vec![HeaderButton::RefreshCommunities];
     }
-    let calls = app.page == Page::Calls;
-    if app.page == Page::Updates {
+    let calls = app.window.page == Page::Calls;
+    if app.window.page == Page::Updates {
         return vec![HeaderButton::NewStatus];
     }
     if (calls && app.new_call) || (!calls && (app.show_starred || app.show_all_unread)) {
@@ -670,9 +670,9 @@ fn macos_header(app: &mut App, ui: &mut egui::Ui) {
                 }
                 let buttons = list_header_buttons(app, ui.ctx());
                 let buttons_width = header_buttons_width(ui, &buttons) + end_room;
-                if app.page == Page::Calls && app.new_call {
+                if app.window.page == Page::Calls && app.new_call {
                     new_call_header(app, ui, 16.0, buttons_width);
-                } else if app.page != Page::Calls && app.show_all_unread {
+                } else if app.window.page != Page::Calls && app.show_all_unread {
                     if theme::icon_button(
                         ui,
                         super::mirror::icon(Icon::ArrowLeft, super::mirror::rtl(ui.ctx())),
@@ -693,7 +693,7 @@ fn macos_header(app: &mut App, ui: &mut egui::Ui) {
                         palette.text,
                         buttons_width,
                     );
-                } else if app.page != Page::Calls && app.show_starred {
+                } else if app.window.page != Page::Calls && app.show_starred {
                     if theme::icon_button(
                         ui,
                         super::mirror::icon(Icon::ArrowLeft, super::mirror::rtl(ui.ctx())),
@@ -714,7 +714,7 @@ fn macos_header(app: &mut App, ui: &mut egui::Ui) {
                         palette.text,
                         buttons_width,
                     );
-                } else if app.page == Page::Chats && (app.show_archived || app.locked_folder) {
+                } else if app.window.page == Page::Chats && (app.show_archived || app.locked_folder) {
                     if theme::icon_button(
                         ui,
                         super::mirror::icon(Icon::ArrowLeft, super::mirror::rtl(ui.ctx())),
@@ -747,7 +747,7 @@ fn macos_header(app: &mut App, ui: &mut egui::Ui) {
                     // under the traffic lights.
                     header_title(
                         ui,
-                        &tab_title(app, &app.page),
+                        &tab_title(app, &app.window.page),
                         theme::bold(20.0),
                         palette.text,
                         buttons_width,
@@ -763,7 +763,7 @@ fn macos_header(app: &mut App, ui: &mut egui::Ui) {
             // Updates and every account's unread chats have no search or
             // chips: the header ends with its row, as tall as the chat
             // header beside it, and the rows start under it.
-            if app.page != Page::Updates && !every_accounts_unread(app) {
+            if app.window.page != Page::Updates && !every_accounts_unread(app) {
                 ui.add_space(6.0);
                 search_and_filters(app, ui);
             }
@@ -1410,7 +1410,7 @@ fn list(app: &mut App, ui: &mut egui::Ui) {
     }
     // A scroll gesture that began over the list stays with it (#274).
     let carried = if ui.is_enabled() {
-        app.scroll_route.take(crate::app::ScrollPane::Chats)
+        app.window.scroll_route.take(crate::app::ScrollPane::Chats)
     } else {
         0.0
     };
@@ -1443,7 +1443,7 @@ fn list(app: &mut App, ui: &mut egui::Ui) {
         ui.ctx()
             .data_mut(|data| data.insert_temp(shared_offset_id(), output.state.clamped_offset().y));
     }
-    app.scroll_route
+    app.window.scroll_route
         .place(crate::app::ScrollPane::Chats, output.inner_rect);
     #[cfg(test)]
     ui.ctx().data_mut(|data| {
@@ -2039,7 +2039,7 @@ fn spring_load(app: &mut App, ui: &egui::Ui, chat: &ChatId, row: Rect, card: (Re
     let reachable = ui.is_enabled()
         && !app.chat_in_progress()
         && app
-            .drop_pointer
+            .window.drop_pointer
             .and_then(|pointer| ui.ctx().layer_id_at(pointer))
             .is_none_or(|layer| layer == ui.layer_id());
     if reachable && app.spring_load(ui.ctx(), chat, row.intersect(ui.clip_rect())) {
@@ -2068,7 +2068,7 @@ fn row_ltr(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> egui::Response {
         .search_selected
         .as_ref()
         .filter(|_| !app.search.trim().is_empty())
-        .or(app.open_chat.as_ref())
+        .or(app.window.open_chat.as_ref())
         .is_some_and(|selected| *selected == chat.id);
     let now = crate::util::now();
     let muted = chat.muted(now);
@@ -2551,7 +2551,7 @@ fn full_preview_tooltip(
     // Under dragged files it would cover the next chat they may be taken to.
     if egui::Popup::is_any_open(ui.ctx())
         || ui.ctx().dragged_id().is_some()
-        || app.drop_pointer.is_some()
+        || app.window.drop_pointer.is_some()
     {
         return;
     }
@@ -2680,7 +2680,7 @@ pub(super) fn compact_list(app: &mut App, ui: &mut egui::Ui) {
     let carried = if copy {
         0.0
     } else {
-        app.scroll_route.take(pane)
+        app.window.scroll_route.take(pane)
     };
     // Only the avatars on screen are laid out, however many chats there are.
     let output = scroll_area.show_rows(ui, COMPACT_CELL, order.len(), |ui, range| {
@@ -2730,7 +2730,7 @@ pub(super) fn compact_list(app: &mut App, ui: &mut egui::Ui) {
                 output.state.clamped_offset().y,
             );
         });
-        app.scroll_route.place(pane, output.inner_rect);
+        app.window.scroll_route.place(pane, output.inner_rect);
     }
     // Avatars cut off at either end fade into the rail, which says the
     // column scrolls on. A translucent rail would show the fade as a band.
@@ -2802,7 +2802,7 @@ fn compact_row_ltr(app: &mut App, ui: &mut egui::Ui, chat: &Chat, reveal: bool) 
     let palette = app.palette;
     let locale = app.locale;
     let title = app.chat_title(chat);
-    let selected = app.open_chat.as_deref() == Some(chat.id.as_str());
+    let selected = app.window.open_chat.as_deref() == Some(chat.id.as_str());
     let (rect, response) =
         ui.allocate_exact_size(vec2(ui.available_width(), COMPACT_CELL), Sense::click());
     // A short window leaves the rail's avatars little more than one row.
@@ -3307,12 +3307,12 @@ mod tests {
             crate::paths::AppDirs::under(root.path()),
             crate::settings::Settings::default(),
         );
-        app.page = Page::Calls;
+        app.window.page = Page::Calls;
         let ctx = egui::Context::default();
         assert_eq!(list_header_buttons(&app, &ctx), [NewCall]);
         app.new_call = true;
         assert!(list_header_buttons(&app, &ctx).is_empty());
-        app.page = Page::Chats;
+        app.window.page = Page::Chats;
         app.show_starred = true;
         assert!(list_header_buttons(&app, &ctx).is_empty());
     }
@@ -3507,7 +3507,7 @@ mod tests {
             let (mut app, _) = App::headless(AppDirs::under(directory.path()), Settings::default());
             let clicked = Chat::new("clicked@g.us".into(), "Clicked group".into());
             let open = Chat::new("open@s.whatsapp.net".into(), "Open chat".into());
-            app.open_chat = Some(open.id.clone());
+            app.window.open_chat = Some(open.id.clone());
             app.link = crate::backend::LinkStatus::Connected;
             app.locale = locale;
 
@@ -3521,7 +3521,7 @@ mod tests {
                 ))],
                 "{locale:?}"
             );
-            assert_eq!(app.open_chat.as_deref(), Some(open.id.as_str()));
+            assert_eq!(app.window.open_chat.as_deref(), Some(open.id.as_str()));
         }
     }
 
@@ -3531,14 +3531,14 @@ mod tests {
         let (mut app, _) = App::headless(AppDirs::under(directory.path()), Settings::default());
         let clicked = Chat::new("clicked@g.us".into(), "Clicked group".into());
         let open = Chat::new("open@s.whatsapp.net".into(), "Open chat".into());
-        app.open_chat = Some(open.id.clone());
+        app.window.open_chat = Some(open.id.clone());
         app.link = crate::backend::LinkStatus::Disconnected {
             reason: "fixture".into(),
         };
         click_clear_chat_in_the_list_menu(&mut app, &clicked);
 
         assert!(app.actions.is_empty(), "{:?}", app.actions);
-        assert_eq!(app.open_chat.as_deref(), Some(open.id.as_str()));
+        assert_eq!(app.window.open_chat.as_deref(), Some(open.id.as_str()));
     }
 
     #[test]
@@ -3561,7 +3561,7 @@ mod tests {
             last.clone_from(&id);
             app.chats.push(chat);
         }
-        app.open_chat = Some(first);
+        app.window.open_chat = Some(first);
 
         let ctx = egui::Context::default();
         app.attach(&ctx);
@@ -3679,7 +3679,7 @@ mod tests {
         for chat in &mut app.chats {
             chat.locked = true;
         }
-        app.page = Page::Chats;
+        app.window.page = Page::Chats;
         app.settings.set_chat_lock_code(Some("fixture-code"));
         app.actions
             .push(Action::UnlockLockedFolder("fixture-code".into()));
@@ -3741,7 +3741,7 @@ mod tests {
         let second = Chat::new("491700000002@s.whatsapp.net".into(), "Bob".into());
         app.chats.push(first.clone());
         app.chats.push(second.clone());
-        app.open_chat = Some(second.id.clone());
+        app.window.open_chat = Some(second.id.clone());
         let ctx = egui::Context::default();
         app.attach(&ctx);
         let mut frame = |events| {
@@ -3948,7 +3948,7 @@ mod tests {
         let (_directory, mut app, ids, ctx) = rail_app(40);
         let (backend, mut commands) = crate::backend::Backend::recording();
         app.backend = backend;
-        app.open_chat = Some(ids[30].clone());
+        app.window.open_chat = Some(ids[30].clone());
         app.scroll_chat_into_view = Some(ids[30].clone());
         rail_frame(&mut app, &ctx, vec![]);
         rail_frame(&mut app, &ctx, vec![]);
@@ -4017,7 +4017,7 @@ mod tests {
     #[test]
     fn alt_navigation_scrolls_the_collapsed_list_too() {
         let (_directory, mut app, ids, ctx) = rail_app(40);
-        app.open_chat = Some(ids[0].clone());
+        app.window.open_chat = Some(ids[0].clone());
         rail_frame(&mut app, &ctx, vec![]);
         assert!(
             ctx.data(|data| data.get_temp::<Rect>(compact_chat_id(&ids[39])))

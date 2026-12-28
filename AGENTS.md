@@ -85,6 +85,9 @@ protocol. These notes are for coding agents and new contributors.
   `AccountId`. `src/app.rs` is the process shell (theme, window, tray,
   updates). Each `Account` in `src/account.rs` owns a `Backend`/`Worker`.
   Views draw the active account through `App`'s `Deref` to `Account`.
+  What one window shows (its open chat, composer, dialogs, panels, scrolling
+  and selection) is a `Window` (`src/app/window.rs`), reached as
+  `app.window`: state two windows could each have their own of goes there.
   A navigation rail (`src/ui/rail.rs`) runs down the left of the chat list
   on every platform, 52 points wide and a shade darker than the list:
   Chats, Calls, Updates and Communities at the top, the one on screen lit
@@ -109,7 +112,8 @@ protocol. These notes are for coding agents and new contributors.
   means another account has unread chats. Events from an account that is not on screen are
   applied with `App::events_hidden` set: they update that account only, never
   the window's composer, dialogs, playback, or read state (a hidden account's
-  remembered chat is not being read, so it sends no receipts). Process-wide
+  remembered chat, `Account::remembered_chat`, is not being read, so it sends
+  no receipts). Process-wide
   settings (download folder, proxy) go to every backend. `paths.rs` moves a
   single-account layout into `accounts/1/` at startup, after logging starts:
   it refuses when anything is in the way (a linked `accounts/1/` wins, and
@@ -499,7 +503,7 @@ protocol. These notes are for coding agents and new contributors.
   scroll brings more past. A copy that sweeps across
   messages is rebuilt by `src/transcript.rs` with `[time, date] Name:`
   per message (the phone's sharing format): every drawn body lands in
-  `App::copy_rows` each frame, and the `CopyAnnotator` egui plugin
+  `Window::copy_rows` each frame, and the `CopyAnnotator` egui plugin
   rewrites the queued `CopyText` in `output_hook`, the only hook that
   runs after the selection plugin's own end-of-pass flush (plugins run
   in registration order and the built-ins come first, so end-pass
@@ -509,7 +513,7 @@ protocol. These notes are for coding agents and new contributors.
   and outgoing messages separate columns and will not sweep across them.
   Messages themselves are swept by a drag that starts on the strip beside
   the bubbles (which senses drags beneath the text), or anywhere on a row
-  while selecting (the row's pick target sits above the text). `App::sweep`
+  while selecting (the row's pick target sits above the text). `Window::sweep`
   keeps the anchor and the selection it started from; the view maps the
   pointer's y to the last laid-out row above it each frame and the app
   selects by message order, so rows the list skipped during edge scroll
@@ -556,7 +560,7 @@ protocol. These notes are for coding agents and new contributors.
   metadata. The invite link (`groups().get_invite_link`, `reset` revokes it)
   is a secret: `group_admin::InviteLink` hides it from `Debug`, it is never
   logged or stored, and the window keeps it only while the panel shows its
-  group (`App::info_invite`). The library has no simple way to send an
+  group (`Window::info_invite`). The library has no simple way to send an
   invite message, so people WhatsApp refuses are named and pointed to the link.
 - Mentioning everyone uses the visible body token `@all` and bit 1 of
   `ContextInfo.non_jid_mentions` (`src/mentions.rs`). Localized words
@@ -762,7 +766,7 @@ protocol. These notes are for coding agents and new contributors.
   chunk's, the archive's, or the entry's own) before filing the snapshot;
   one it cannot open is not filed.
   Count-only diagnostics can distinguish malformed snapshots from storage failures.
-- Scrolling comes from fastframe-scroll: `App::scrolling.apply` runs first
+- Scrolling comes from fastframe-scroll: `Window::scrolling.apply` runs first
   in each unlocked frame and sets the wheel step (Chrome's: 120 points a
   notch on Linux, 100 on Windows, 40 a line on macOS), and on Linux glides
   touchpad gestures after the lift and holds them to their axis (Shift turns

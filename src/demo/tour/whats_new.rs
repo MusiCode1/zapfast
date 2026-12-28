@@ -45,16 +45,16 @@ pub fn prepare(app: &mut App) {
         }
     }
     super::super::sticker_sample(app, StickerShelf::Recent, "");
-    app.picker = None;
-    app.message_receipts = None;
-    app.receipts_watch = None;
-    app.recording = None;
-    app.selection = None;
-    app.chat_search_open = false;
-    app.chat_search.clear();
-    app.chat_search_hits.clear();
-    app.chat_search_day = None;
-    app.chat_search_calendar = false;
+    app.window.picker = None;
+    app.window.message_receipts = None;
+    app.window.receipts_watch = None;
+    app.window.recording = None;
+    app.window.selection = None;
+    app.window.chat_search_open = false;
+    app.window.chat_search.clear();
+    app.window.chat_search_hits.clear();
+    app.window.chat_search_day = None;
+    app.window.chat_search_calendar = false;
     videos(app);
     // The tour makes no sound.
     app.video.silence();

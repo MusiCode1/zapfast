@@ -430,7 +430,7 @@ impl App {
             return;
         }
         if let Some(proxy) = self.call_proxy_to_confirm() {
-            self.dialog = Some(Dialog::ConfirmCallWithoutProxy { chat, video, proxy });
+            self.window.dialog = Some(Dialog::ConfirmCallWithoutProxy { chat, video, proxy });
             return;
         }
         self.start_call(chat, video);
@@ -789,10 +789,10 @@ impl App {
                     video,
                     proxy,
                 };
-                if self.dialog.as_ref() != Some(&asked) {
+                if self.window.dialog.as_ref() != Some(&asked) {
                     return None;
                 }
-                self.dialog = None;
+                self.window.dialog = None;
                 if self.call_live() {
                     self.toast_error(crate::i18n::gettext(
                         self.locale,
@@ -872,11 +872,11 @@ impl App {
                 if !self.call_is_private() {
                     self.call_surface_raise = self.call_surface_hidden;
                     self.call_surface_hidden = false;
-                    self.composer_tools_open = false;
-                    self.open_message_menu = None;
-                    self.picker = None;
-                    self.reaction_target = None;
-                    self.reaction_anchor = None;
+                    self.window.composer_tools_open = false;
+                    self.window.open_message_menu = None;
+                    self.window.picker = None;
+                    self.window.reaction_target = None;
+                    self.window.reaction_anchor = None;
                     self.call_device_menu_open = false;
                     ctx.request_repaint();
                 } else if self.call_account.as_ref() == Some(&self.account().id) {
@@ -1117,7 +1117,7 @@ mod tests {
         // Returning asks for the code instead of lifting the lock.
         app.apply(Action::ReturnToCall, &ctx);
         assert!(app.call_surface_hidden);
-        assert_eq!(app.dialog, Some(Dialog::UnlockLockedChats));
+        assert_eq!(app.window.dialog, Some(Dialog::UnlockLockedChats));
         app.apply(Action::UnlockLockedFolder("test-code".into()), &ctx);
         assert_eq!(app.call_name(), "Ada");
         app.apply(Action::ReturnToCall, &ctx);
@@ -1197,7 +1197,7 @@ mod tests {
         assert_eq!(app.notifications.shown.len(), 1);
         assert_eq!(app.notifications.shown[0].title, "Book club");
         assert_eq!(app.notifications.shown[0].body, said);
-        assert!(app.toasts.iter().any(|toast| toast.message == said));
+        assert!(app.window.toasts.iter().any(|toast| toast.message == said));
 
         // In German, in German.
         app.locale = crate::i18n::Locale::German;
@@ -1227,7 +1227,7 @@ mod tests {
         assert!(sent(&mut commands).is_empty());
         assert!(app.call.is_none());
         assert!(
-            app.toasts
+            app.window.toasts
                 .iter()
                 .any(|toast| toast.message == crate::calls::CALL_LINKS_OFF)
         );
@@ -1247,7 +1247,7 @@ mod tests {
         assert!(self::sent(&mut commands).is_empty());
         assert!(app.call.is_none());
         assert_eq!(
-            app.dialog,
+            app.window.dialog,
             Some(Dialog::ConfirmCallWithoutProxy {
                 chat: ADA.into(),
                 video: true,
@@ -1275,7 +1275,7 @@ mod tests {
         );
         assert!(self::sent(&mut commands).is_empty());
         assert_eq!(
-            app.dialog,
+            app.window.dialog,
             Some(Dialog::ConfirmJoinCallLink {
                 token: "AbCdEf1234567890".to_owned(),
                 video: false,
@@ -1290,7 +1290,7 @@ mod tests {
             },
             &ctx,
         );
-        assert!(app.dialog.is_none(), "one question, not two");
+        assert!(app.window.dialog.is_none(), "one question, not two");
         assert!(matches!(
             self::sent(&mut commands).as_slice(),
             [Command::JoinCallLink { video: false, .. }]
@@ -1299,7 +1299,7 @@ mod tests {
         app.apply(Action::HangupCall, &ctx);
         let _ = self::sent(&mut commands);
         app.apply(Action::StartVideoCall(ADA.into()), &ctx);
-        assert!(app.dialog.is_none());
+        assert!(app.window.dialog.is_none());
         assert!(matches!(
             self::sent(&mut commands).as_slice(),
             [Command::StartCall { chat, video: true, .. }] if chat == ADA
@@ -1325,7 +1325,7 @@ mod tests {
         assert!(sent(&mut commands).is_empty());
         assert_eq!(app.settings.remembered_call_proxy, None);
         assert_eq!(
-            app.dialog,
+            app.window.dialog,
             Some(Dialog::ConfirmCallWithoutProxy {
                 chat: ADA.into(),
                 video: false,
@@ -1355,7 +1355,7 @@ mod tests {
         assert!(self::sent(&mut commands).is_empty());
         assert!(app.call.is_none());
         assert_eq!(
-            app.dialog,
+            app.window.dialog,
             Some(crate::model::Dialog::ConfirmJoinCallLink {
                 token: "AbCdEf1234567890".to_owned(),
                 video: true,
@@ -1370,7 +1370,7 @@ mod tests {
             },
             &ctx,
         );
-        assert!(app.dialog.is_none());
+        assert!(app.window.dialog.is_none());
         let sent = sent(&mut commands);
         assert!(
             matches!(
@@ -1390,7 +1390,7 @@ mod tests {
             &ctx,
         );
         assert_eq!(
-            app.dialog,
+            app.window.dialog,
             Some(Dialog::ConfirmJoinCallLink {
                 token: second_token.to_owned(),
                 video: false,
@@ -1406,7 +1406,7 @@ mod tests {
             &ctx,
         );
         assert!(self::sent(&mut commands).is_empty());
-        assert!(app.dialog.is_none());
+        assert!(app.window.dialog.is_none());
         assert_eq!(
             app.call.as_ref().map(|current| current.generation),
             Some(call.generation)
@@ -1671,7 +1671,7 @@ mod tests {
             crate::backend::Event::Error(crate::calls::GROUP_CALLS_NOT_ENABLED.to_owned()),
             true,
         );
-        let toast = app.toasts.last().expect("the refusal is told");
+        let toast = app.window.toasts.last().expect("the refusal is told");
         assert_ne!(
             toast.message,
             crate::calls::GROUP_CALLS_NOT_ENABLED,
@@ -1969,13 +1969,13 @@ mod tests {
             assert!(app.call_surface_hidden, "cycle {cycle}");
             assert!(!app.call_surface_raise, "cycle {cycle}");
             assert!(!app.call_surface_open());
-            app.composer_tools_open = true;
+            app.window.composer_tools_open = true;
 
             app.apply(Action::ReturnToCall, &ctx);
             assert!(!app.call_surface_hidden, "cycle {cycle}");
             assert!(app.call_surface_raise, "cycle {cycle}");
             assert!(app.call_surface_open());
-            assert!(!app.composer_tools_open);
+            assert!(!app.window.composer_tools_open);
             let current = app.call.as_ref().unwrap();
             assert_eq!(current.generation, 7);
             assert_eq!(current.started, Some(started));

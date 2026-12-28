@@ -54,7 +54,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     info::release_thumbnails(app, ctx);
     picker::release_gif_animations(app, ctx);
     // The message list sets it again when it is drawn with focus.
-    app.messages_focused = false;
+    app.window.messages_focused = false;
     // Locked, nothing else is drawn: no chat list, no messages, no dialogs,
     // no toasts, and no shortcut reaches them.
     if app.app_lock.is_locked() {
@@ -69,28 +69,28 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     history_buttons(app, ctx);
     let main_navigation = app.is_linked()
         && app.chat_view()
-        && app.dialog.is_none()
+        && app.window.dialog.is_none()
         && !app.show_update
-        && app.picker.is_none()
-        && app.reaction_target.is_none()
-        && app.recording.is_none()
-        && app.image_preview.is_none()
-        && app.picture_edit.is_none()
+        && app.window.picker.is_none()
+        && app.window.reaction_target.is_none()
+        && app.window.recording.is_none()
+        && app.window.image_preview.is_none()
+        && app.window.picture_edit.is_none()
         && app.camera.is_none()
-        && app.sticker_view.is_none()
+        && app.window.sticker_view.is_none()
         && !app.emoji_suggestions_open()
-        && app.mention_start.is_none()
+        && app.window.mention_start.is_none()
         // Selection keeps egui's order so Tab can reach message checkboxes.
-        && app.selection.is_none()
+        && app.window.selection.is_none()
         // The day filter keeps egui's own order among its days.
-        && !app.chat_search_calendar
+        && !app.window.chat_search_calendar
         // The call screen covers the chats.
         && (app.call.is_none() || app.call_surface_hidden)
         // A name typed in the info panel keeps Tab between its fields.
         && !(app.info_visible()
-            && (app.contact_edit.is_some()
-                || app.group_name_edit.is_some()
-                || app.group_description_edit.is_some()))
+            && (app.window.contact_edit.is_some()
+                || app.window.group_name_edit.is_some()
+                || app.window.group_description_edit.is_some()))
         && !egui::Popup::is_any_open(ctx);
     focus::begin(ctx, main_navigation);
     // The open chat's composer records its rect again below, if there is one.
@@ -98,10 +98,10 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     titlebar_strip(app, ui);
     if !app.is_linked() {
         // Settings open before linking too, over the whole window (#1705).
-        if matches!(app.page, Page::Settings | Page::Wallpaper) {
+        if matches!(app.window.page, Page::Settings | Page::Wallpaper) {
             egui::CentralPanel::default()
                 .frame(central_frame(app))
-                .show(ui, |ui| match app.page {
+                .show(ui, |ui| match app.window.page {
                     Page::Wallpaper => settings::wallpaper_show(app, ui),
                     _ => settings::show(app, ui),
                 });
@@ -154,7 +154,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
 /// open, or the Calls tab's history with no call picked from it. Its header's
 /// buttons, its rows and the rail beside it lead on to the rest.
 fn list_pane_only(app: &App) -> bool {
-    match app.page {
+    match app.window.page {
         Page::Chats => app.current_chat().is_none(),
         Page::Calls => app.current_chat().is_none() || !app.call_picked(),
         Page::Updates => app.status_viewer.is_none() && !app.status_composing,
@@ -166,7 +166,7 @@ fn list_pane_only(app: &App) -> bool {
 /// Emits the screen reader announcement nodes; private ones stay silent
 /// while the app is locked.
 fn announce(app: &mut App, ctx: &egui::Context) {
-    app.announcer.show(ctx, !app.app_lock.is_locked());
+    app.window.announcer.show(ctx, !app.app_lock.is_locked());
 }
 
 /// A panel at the start of the window: the left, or the right when the
@@ -193,7 +193,7 @@ fn main_view(app: &mut App, ui: &mut egui::Ui, list_only: bool) {
     // step aside while the panel is open. The Calls tab's history needs the
     // full list pane: only the chats collapse into the rail's avatars.
     let full_list = app.sidebar_mode() == SidebarDisplayMode::Expanded
-        || matches!(app.page, Page::Calls | Page::Updates | Page::Communities);
+        || matches!(app.window.page, Page::Calls | Page::Updates | Page::Communities);
     let mut list_width = chats::compact_width(ui.ctx());
     if full_list {
         list_width += app.settings.sidebar_width;
@@ -221,7 +221,7 @@ fn main_view(app: &mut App, ui: &mut egui::Ui, list_only: bool) {
                 ui,
                 egui::Rect::from_min_size(top.min, vec2(top.width(), theme::TOP_BAR_HEIGHT)),
             );
-            match app.page {
+            match app.window.page {
                 Page::Settings => settings::show(app, ui),
                 Page::Chats => conversation::show(app, ui),
                 // The open chat stays beside the call history.
@@ -361,9 +361,9 @@ pub(crate) fn narrow(ctx: &egui::Context) -> bool {
 
 fn central_background(app: &App) -> egui::Color32 {
     // The Calls tab shows the open chat beside its history, or its own pane.
-    let chats = app.page == Page::Chats;
+    let chats = app.window.page == Page::Chats;
     let conversation = app.current_chat().is_some()
-        && matches!(app.page, Page::Chats | Page::Calls | Page::Communities);
+        && matches!(app.window.page, Page::Chats | Page::Calls | Page::Communities);
     if (conversation || chats) && app.palette.vibrant() {
         // The conversation paints its own translucent background.
         egui::Color32::TRANSPARENT
@@ -379,7 +379,7 @@ fn central_background(app: &App) -> egui::Color32 {
 }
 
 fn central_frame(app: &App) -> Frame {
-    let stroke = if app.page == Page::Wallpaper {
+    let stroke = if app.window.page == Page::Wallpaper {
         let color = if app.palette.dark {
             egui::Color32::from_rgba_unmultiplied(233, 237, 239, 32)
         } else {
@@ -395,9 +395,9 @@ fn central_frame(app: &App) -> Frame {
     // panel. Its opaque background already covers this fill, so drawing it
     // twice wastes GPU work on every scroll. Keep the fill beneath alpha
     // themes and attachment review, where it can show through.
-    let conversation_covers_panel = matches!(app.page, Page::Chats)
+    let conversation_covers_panel = matches!(app.window.page, Page::Chats)
         && app.current_chat().is_some()
-        && app.pending.is_empty()
+        && app.window.pending.is_empty()
         && !app.palette.vibrant()
         && background.a() == 255;
     Frame::new()
@@ -416,18 +416,18 @@ fn central_frame(app: &App) -> Frame {
 /// update screen, a picker, a reaction, a recording, a message selection, or
 /// a menu.
 fn history_buttons(app: &mut App, ctx: &egui::Context) {
-    if app.image_preview.is_some()
-        || app.picture_edit.is_some()
+    if app.window.image_preview.is_some()
+        || app.window.picture_edit.is_some()
         || app.camera.is_some()
-        || app.sticker_view.is_some()
+        || app.window.sticker_view.is_some()
         // The call screen covers the chats.
         || (app.call.is_some() && !app.call_surface_hidden)
-        || app.dialog.is_some()
+        || app.window.dialog.is_some()
         || app.show_update
-        || app.picker.is_some()
-        || app.reaction_target.is_some()
-        || app.recording.is_some()
-        || app.selection.is_some()
+        || app.window.picker.is_some()
+        || app.window.reaction_target.is_some()
+        || app.window.recording.is_some()
+        || app.window.selection.is_some()
         || egui::Popup::is_any_open(ctx)
     {
         return;
@@ -573,7 +573,7 @@ fn focus_ring(app: &App, ctx: &egui::Context) {
 
 /// Shows where dragged files will be sent.
 fn drop_target(app: &mut App, ctx: &egui::Context) {
-    if !app.dropping {
+    if !app.window.dropping {
         return;
     }
     let palette = app.palette;
@@ -583,7 +583,7 @@ fn drop_target(app: &mut App, ctx: &egui::Context) {
         .unwrap_or_default();
     // egui keeps an area as wide as it was first, which would cut the longer
     // name of a chat that the files open meanwhile. Each chat has its own.
-    egui::Area::new(egui::Id::unique("drop-target").with(&app.open_chat))
+    egui::Area::new(egui::Id::unique("drop-target").with(&app.window.open_chat))
         .anchor(Align2::CENTER_CENTER, vec2(0.0, 0.0))
         .order(egui::Order::Foreground)
         .interactable(false)
@@ -739,14 +739,14 @@ pub fn toast_close_id(index: usize) -> egui::Id {
 }
 
 fn toasts(app: &mut App, ctx: &egui::Context) {
-    if app.toasts.is_empty() {
+    if app.window.toasts.is_empty() {
         return;
     }
     let palette = app.palette;
     let lifetime = crate::app::INFO_TOAST_LIFETIME.as_secs_f32();
     // Errors carry buttons, so the area must take clicks while one is shown.
     let has_error = app
-        .toasts
+        .window.toasts
         .iter()
         .any(|toast| toast.kind == ToastKind::Error);
     let mut actions = Vec::new();
@@ -769,7 +769,7 @@ fn toasts(app: &mut App, ctx: &egui::Context) {
         .interactable(has_error)
         .show(ctx, |ui| {
             ui.spacing_mut().item_spacing.y = 8.0;
-            for (index, toast) in app.toasts.iter().enumerate() {
+            for (index, toast) in app.window.toasts.iter().enumerate() {
                 let error = toast.kind == ToastKind::Error;
                 // Errors appear at once: fading in needs frames that an idle
                 // window does not draw.
@@ -881,7 +881,7 @@ fn titlebar_strip(app: &App, ui: &mut egui::Ui) {
         return;
     }
     // The page under it goes on in the strip.
-    let settings = matches!(app.page, Page::Settings | Page::Wallpaper);
+    let settings = matches!(app.window.page, Page::Settings | Page::Wallpaper);
     let fill = if settings && !app.app_lock.is_locked() {
         app.palette.panel
     } else {
@@ -917,7 +917,7 @@ pub fn macos_title_strip(app: &App, ctx: &egui::Context) -> bool {
         return false;
     }
     let full_list = app.sidebar_mode() == SidebarDisplayMode::Expanded
-        || matches!(app.page, Page::Calls | Page::Updates | Page::Communities);
+        || matches!(app.window.page, Page::Calls | Page::Updates | Page::Communities);
     // The info panel can push the rail aside, as `main_view` decides.
     let crowded = app.info_visible()
         && ctx.content_rect().width() - chats::compact_width(ctx)
@@ -1156,7 +1156,7 @@ mod idle_tests {
             crate::settings::Settings::default(),
         )
         .0;
-        app.page = Page::Settings;
+        app.window.page = Page::Settings;
         app.palette = crate::theme::Palette::light();
 
         assert_eq!(central_background(&app), app.palette.panel);
@@ -1166,7 +1166,7 @@ mod idle_tests {
         assert_eq!(central_background(&app), app.palette.panel);
         assert_eq!(central_frame(&app).stroke, Stroke::NONE);
 
-        app.page = Page::Wallpaper;
+        app.window.page = Page::Wallpaper;
         assert_eq!(
             central_frame(&app).stroke,
             Stroke::new(
@@ -1187,7 +1187,7 @@ mod idle_tests {
             ..Default::default()
         };
         let mut app = App::headless(crate::paths::AppDirs::under(root.path()), settings).0;
-        app.page = Page::Chats;
+        app.window.page = Page::Chats;
         for palette in [
             crate::theme::Palette::light(),
             crate::theme::Palette::dark(),
@@ -1197,7 +1197,7 @@ mod idle_tests {
             assert_eq!(central_frame(&app).fill, app.palette.chat);
         }
         let chat = crate::model::Chat::new("test-chat".into(), "Test".into());
-        app.open_chat = Some(chat.id.clone());
+        app.window.open_chat = Some(chat.id.clone());
         app.chats.push(chat);
         assert_eq!(
             central_background(&app),
@@ -1215,9 +1215,9 @@ mod idle_tests {
         )
         .0;
         let chat = crate::model::Chat::new("test-chat".into(), "Test".into());
-        app.open_chat = Some(chat.id.clone());
+        app.window.open_chat = Some(chat.id.clone());
         app.chats.push(chat);
-        app.page = Page::Chats;
+        app.window.page = Page::Chats;
         app.palette = crate::theme::Palette::dark();
         assert_eq!(central_frame(&app).fill, egui::Color32::TRANSPARENT);
 
@@ -1230,7 +1230,7 @@ mod idle_tests {
         app.stage(crate::app::Pending::File("test.txt".into()));
         assert_eq!(central_frame(&app).fill, central_background(&app));
 
-        app.page = Page::Settings;
+        app.window.page = Page::Settings;
         assert_eq!(central_frame(&app).fill, app.palette.panel);
     }
 
@@ -1268,17 +1268,17 @@ mod idle_tests {
             "the forward side button steps forward"
         );
         // The media viewer owns the screen, as it does for the keyboard.
-        app.image_preview = Some(crate::image_preview::PreviewState::new(
+        app.window.image_preview = Some(crate::image_preview::PreviewState::new(
             None,
             "1@s.whatsapp.net".into(),
             "m1".into(),
         ));
         assert!(press(&mut app, egui::PointerButton::Extra1).is_empty());
-        app.image_preview = None;
+        app.window.image_preview = None;
         // A dialog is not a place, and the buttons stay out of it.
-        app.dialog = Some(crate::model::Dialog::NewChat);
+        app.window.dialog = Some(crate::model::Dialog::NewChat);
         assert!(press(&mut app, egui::PointerButton::Extra1).is_empty());
-        app.dialog = None;
+        app.window.dialog = None;
         // Nor do they reach the chats under the cropper, the camera, an open
         // sticker or a call.
         let inert = |app: &mut App, over: &str| {
@@ -1286,23 +1286,23 @@ mod idle_tests {
                 assert!(press(app, button).is_empty(), "{over}");
             }
         };
-        app.picture_edit = Some(crate::model::PictureEdit::new(
+        app.window.picture_edit = Some(crate::model::PictureEdit::new(
             Default::default(),
             crate::model::PictureSource::File("x.png".into()),
             10,
             10,
         ));
         inert(&mut app, "the cropper");
-        app.picture_edit = None;
+        app.window.picture_edit = None;
         app.camera = Some(crate::camera::Viewfinder::showing(egui::ColorImage::new(
             [1, 1],
             vec![egui::Color32::RED],
         )));
         inert(&mut app, "the camera");
         app.camera = None;
-        app.sticker_view = Some(crate::image_preview::StickerPreview::new("x.webp".into()));
+        app.window.sticker_view = Some(crate::image_preview::StickerPreview::new("x.webp".into()));
         inert(&mut app, "a sticker");
-        app.sticker_view = None;
+        app.window.sticker_view = None;
         app.call = Some(crate::calls::CallUpdate {
             generation: 1,
             chat: "1@s.whatsapp.net".into(),
@@ -1342,7 +1342,7 @@ mod idle_tests {
         app.link = LinkStatus::Connected;
         app.syncing = true;
         app.sync_percent = Some(42);
-        app.open_chat = None;
+        app.window.open_chat = None;
         let ctx = egui::Context::default();
         theme::install(&ctx);
         let mut delay = std::time::Duration::ZERO;
@@ -1396,7 +1396,7 @@ mod idle_tests {
             delay = output.viewport_output[&egui::ViewportId::ROOT].repaint_delay;
             output.textures_delta.clear();
         }
-        assert_eq!(app.toasts.len(), 1, "the error is still shown");
+        assert_eq!(app.window.toasts.len(), 1, "the error is still shown");
         // Fading info toasts ask for a frame every 120 ms; a waiting error
         // must not.
         assert!(
@@ -1417,8 +1417,8 @@ mod idle_tests {
         app.link = LinkStatus::Connected;
         let chat = crate::model::Chat::new("123@s.whatsapp.net".into(), "Alice".into());
         app.chats.push(chat.clone());
-        app.open_chat = Some(chat.id.clone());
-        app.scroll_to_bottom = true;
+        app.window.open_chat = Some(chat.id.clone());
+        app.window.scroll_to_bottom = true;
         let mut conversation = crate::app::Conversation::default();
         conversation.messages.push(crate::model::Message {
             id: "m1".into(),
@@ -1506,8 +1506,8 @@ mod idle_tests {
         theme::install(&ctx);
 
         // Open chat initially
-        app.open_chat = Some(chat.id.clone());
-        app.scroll_to_bottom = true;
+        app.window.open_chat = Some(chat.id.clone());
+        app.window.scroll_to_bottom = true;
 
         for _ in 0..3 {
             let mut output = ctx.run_ui(
@@ -1522,14 +1522,14 @@ mod idle_tests {
             );
             output.textures_delta.clear();
         }
-        assert!(app.at_bottom, "at bottom after opening");
+        assert!(app.window.at_bottom, "at bottom after opening");
 
         // Simulate user scrolling up
-        app.scroll_to_bottom = false;
-        app.at_bottom = false;
+        app.window.scroll_to_bottom = false;
+        app.window.at_bottom = false;
 
         // Reopening chat requests scroll to bottom
-        app.scroll_to_bottom = true;
+        app.window.scroll_to_bottom = true;
 
         for _ in 0..3 {
             let mut output = ctx.run_ui(
@@ -1544,7 +1544,7 @@ mod idle_tests {
             );
             output.textures_delta.clear();
         }
-        assert!(app.at_bottom, "at bottom after reopening");
+        assert!(app.window.at_bottom, "at bottom after reopening");
     }
 
     #[test]
@@ -1595,13 +1595,13 @@ mod idle_tests {
         };
 
         // Wide: the list stands beside the open chat.
-        app.open_chat = Some(chat.id.clone());
+        app.window.open_chat = Some(chat.id.clone());
         let (list, header) = run(&mut app, 1180.0, Vec::new());
         assert!(list.is_some() && header.is_some());
 
         // Narrow with no chat open: the list takes the whole window beside
         // the rail.
-        app.open_chat = None;
+        app.window.open_chat = None;
         let (list, header) = run(&mut app, 480.0, Vec::new());
         let list = list.expect("the chat list is drawn");
         let rail = ctx
@@ -1615,7 +1615,7 @@ mod idle_tests {
         assert!(header.is_none());
 
         // Narrow with a chat open: only the conversation, from the left edge.
-        app.open_chat = Some(chat.id.clone());
+        app.window.open_chat = Some(chat.id.clone());
         let (list, _) = run(&mut app, 480.0, Vec::new());
         assert!(list.is_some(), "the chat slides in over the list");
         settle();
@@ -1759,7 +1759,7 @@ mod idle_tests {
         assert!(ctx.memory(|memory| memory.has_focus(egui::Id::unique("chat-search"))));
         // A chat opens without the field giving the keyboard up (as a
         // notification click does), and slides in over the list.
-        app.open_chat = Some(alan.id.clone());
+        app.window.open_chat = Some(alan.id.clone());
         app.actions.clear();
         app.focus_search = true;
         app.scroll_chat_into_view = Some(alice.id.clone());
@@ -1834,7 +1834,7 @@ mod idle_tests {
         };
         run(&mut app, Vec::new());
         // Open the chat and hold its slide halfway in.
-        app.open_chat = Some(chat.id.clone());
+        app.window.open_chat = Some(chat.id.clone());
         time.set(1.0);
         run(&mut app, Vec::new());
         time.set(1.0 + SLIDE_SECONDS / 2.0);
@@ -1919,7 +1919,7 @@ mod idle_tests {
         // The list shows the same rows beneath the chat sliding in, and as
         // it slides back in once the chat closes.
         for open in [Some("5@s.whatsapp.net".to_owned()), None] {
-            app.open_chat = open;
+            app.window.open_chat = open;
             for frame in 0..4 {
                 let offset = run(&mut app, Vec::new());
                 assert!(
@@ -1970,7 +1970,7 @@ mod idle_tests {
         // Another chat was open before, so the window is laid out already.
         let other = crate::model::Chat::new("456@s.whatsapp.net".into(), "Bob".into());
         app.chats.push(other.clone());
-        app.open_chat = Some(other.id.clone());
+        app.window.open_chat = Some(other.id.clone());
 
         let ctx = egui::Context::default();
         theme::install(&ctx);
@@ -1991,8 +1991,8 @@ mod idle_tests {
         for _ in 0..3 {
             frame(&mut app);
         }
-        app.open_chat = Some(chat.id.clone());
-        app.scroll_to_bottom = true;
+        app.window.open_chat = Some(chat.id.clone());
+        app.window.scroll_to_bottom = true;
         let output = frame(&mut app);
         // The text the reader sees: drawn inside its clip rect.
         let shown: Vec<String> = output

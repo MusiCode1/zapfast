@@ -579,7 +579,7 @@ fn community_rows_ltr(
             collapse_toggle: toggle_stop
                 .map(|stop| (community_collapse_toggle_id(&community.id), collapsed, stop)),
             selected: app.selected_community.as_deref() == Some(community.id.as_str())
-                && app.open_chat.is_none(),
+                && app.window.open_chat.is_none(),
             stop: row_stop,
         },
     );
@@ -796,7 +796,7 @@ fn subgroup_row(
                 .as_ref()
                 .map(|c| (c.unread, c.marked_unread, c.muted(crate::util::now()))),
             collapse_toggle: None,
-            selected: app.open_chat.as_deref() == Some(sg.id.as_str()),
+            selected: app.window.open_chat.as_deref() == Some(sg.id.as_str()),
             stop,
         },
     );
@@ -1581,7 +1581,7 @@ mod tests {
         );
 
         // Render Communities tab list & overview without panicking
-        app.page = Page::Communities;
+        app.window.page = Page::Communities;
         app.selected_community = Some("comm@g.us".into());
         let ctx = egui::Context::default();
         app.attach(&ctx);
@@ -1701,26 +1701,26 @@ mod tests {
             );
             output.textures_delta.clear();
         };
-        app.open_chat = Some("ann@g.us".into());
-        app.composer = "Unsent draft".into();
+        app.window.open_chat = Some("ann@g.us".into());
+        app.window.composer = "Unsent draft".into();
         run_action(&mut app, Action::OpenChat("comm@g.us".into()));
         assert_eq!(
-            app.open_chat.as_deref(),
+            app.window.open_chat.as_deref(),
             Some("ann@g.us"),
             "opening a community parent container is refused"
         );
         run_action(&mut app, Action::OpenCommunity("comm@g.us".into()));
-        assert_eq!(app.open_chat, None);
+        assert_eq!(app.window.open_chat, None);
         assert_eq!(
             app.drafts.get("ann@g.us").map(String::as_str),
             Some("Unsent draft")
         );
-        assert_eq!(app.page, Page::Communities);
+        assert_eq!(app.window.page, Page::Communities);
 
         // Opening a subgroup while on Communities keeps Page::Communities active.
         run_action(&mut app, Action::OpenChat("ann@g.us".into()));
-        assert_eq!(app.page, Page::Communities);
-        assert_eq!(app.open_chat.as_deref(), Some("ann@g.us"));
+        assert_eq!(app.window.page, Page::Communities);
+        assert_eq!(app.window.open_chat.as_deref(), Some("ann@g.us"));
 
         // The overview's header offers a way back to the community list.
         run_action(&mut app, Action::CloseChat);
@@ -1945,7 +1945,7 @@ mod tests {
                 crate::paths::AppDirs::under(dir.path()),
                 crate::settings::Settings::default(),
             );
-            app.page = Page::Communities;
+            app.window.page = Page::Communities;
             let mut general = Chat::new("gen@g.us".into(), "General".into());
             general.parent_group_jid = Some("comm@g.us".into());
             general.unread = 3;
@@ -2045,7 +2045,7 @@ mod tests {
             crate::paths::AppDirs::under(dir.path()),
             crate::settings::Settings::default(),
         );
-        app.page = Page::Communities;
+        app.window.page = Page::Communities;
         let mut general = Chat::new("gen@g.us".into(), "General".into());
         general.parent_group_jid = Some("comm@g.us".into());
         app.chats.push(general);
@@ -2064,7 +2064,7 @@ mod tests {
             }],
         }];
         // Subgroup open beside the Communities list exercises the custom focus engine.
-        app.open_chat = Some("gen@g.us".into());
+        app.window.open_chat = Some("gen@g.us".into());
         let ctx = egui::Context::default();
         app.attach(&ctx);
 
@@ -2132,7 +2132,7 @@ mod tests {
     /// each, the first one's active last.
     fn in_communities(directory: &std::path::Path, count: usize) -> App {
         let (mut app, _events) = App::headless(AppDirs::under(directory), Settings::default());
-        app.page = Page::Communities;
+        app.window.page = Page::Communities;
         for index in 0..count {
             let group = format!("group-{index}@g.us");
             let mut chat = Chat::new(group.clone(), format!("Group {index}"));

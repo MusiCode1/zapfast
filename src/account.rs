@@ -12,8 +12,8 @@ use std::time::{Duration, Instant};
 use crate::app::{AttachmentDraft, ComposerMention, Conversation};
 use crate::backend::{Backend, LinkStatus, Waker};
 use crate::model::{
-    AccountId, Chat, ChatActivity, ChatFilter, ChatId, Contact, Label, Message, PollDraft,
-    StatusUpdate, StickerPack,
+    AccountId, Chat, ChatActivity, ChatFilter, ChatId, Contact, Label, Message, StatusUpdate,
+    StickerPack,
 };
 use crate::paths::{AccountDirs, AppDirs};
 use crate::settings::AccountSettings;
@@ -50,7 +50,10 @@ pub struct Account {
     pub chats: Vec<Chat>,
     pub contacts: HashMap<String, Contact>,
     pub conversations: HashMap<ChatId, Conversation>,
-    pub open_chat: Option<ChatId>,
+    /// The chat this account comes back to: the last one open at startup, then
+    /// the one it was left on. `None` while it is on screen, where the window
+    /// has its chat ([`crate::app::Window::open_chat`]).
+    pub(crate) remembered_chat: Option<ChatId>,
     /// The background-history state last sent to this account's worker: the
     /// switch and the chat on screen.
     pub(crate) prefetch_sent: Option<(bool, Option<ChatId>)>,
@@ -60,9 +63,6 @@ pub struct Account {
     /// worker sends the stored drafts with every chat list, and from then on
     /// they only repeat what the reader may have changed since.
     pub(crate) settled_drafts: RefCell<HashSet<ChatId>>,
-    /// Whether the open chat had a draft when opened. Keep its list priority
-    /// stable while the reader types, clears, or sends that draft.
-    pub(crate) open_draft_priority: bool,
     /// This account's media cache as last measured, for Settings. `None`
     /// until a measurement succeeds, so a failed one shows no numbers
     /// rather than zeroes.
@@ -119,12 +119,8 @@ pub struct Account {
     pub stickers_pending: bool,
     pub sticker_import_pending: bool,
     pub sticker_link: String,
-    pub poll_draft: PollDraft,
-    /// What the location dialog has to read, cleared when it opens.
-    pub location_draft: String,
     pub poll_creating: bool,
     pub poll_voting: HashSet<(ChatId, String)>,
-    pub contact_edit: Option<(String, String)>,
     pub new_contact_phone: String,
     pub new_contact_name: String,
     pub new_contact_last: String,
@@ -252,7 +248,7 @@ impl Account {
         settings: AccountSettings,
         backend: Backend,
     ) -> Self {
-        let open_chat = settings.last_chat.clone();
+        let remembered_chat = settings.last_chat.clone();
         let call_log_session = backend.is_offline().then_some(0);
         let chat_filter = match settings
             .list_filter
@@ -283,12 +279,11 @@ impl Account {
             chats: Vec::new(),
             contacts: HashMap::new(),
             conversations: HashMap::new(),
-            open_chat,
+            remembered_chat,
             prefetch_sent: None,
             scroll_chat_into_view: None,
             drafts: HashMap::new(),
             settled_drafts: RefCell::default(),
-            open_draft_priority: false,
             storage_stats: None,
             storage_token: 0,
             storage_clearing: false,
@@ -323,11 +318,8 @@ impl Account {
             stickers_pending: false,
             sticker_import_pending: false,
             sticker_link: String::new(),
-            poll_draft: Default::default(),
-            location_draft: String::new(),
             poll_creating: false,
             poll_voting: HashSet::new(),
-            contact_edit: None,
             new_contact_phone: String::new(),
             new_contact_name: String::new(),
             new_contact_last: String::new(),

@@ -66,9 +66,9 @@ pub fn prepare(app: &mut App) {
     if let Some(chat) = app.chat_mut(super::super::SAMPLES[3].id) {
         chat.ephemeral_expiration = None;
     }
-    app.gif_next_offset = Some(app.gif_results.len());
+    app.window.gif_next_offset = Some(app.window.gif_results.len());
     app.uploads.clear();
-    app.pending.clear();
+    app.window.pending.clear();
     // The tour makes no sound.
     app.video.silence();
 }
