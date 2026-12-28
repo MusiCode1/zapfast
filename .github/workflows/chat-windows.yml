@@ -10,8 +10,9 @@ on:
 permissions:
   contents: read
 
+# By commit, so that a push leaves the last one's checks running.
 concurrency:
-  group: chat-windows-${{ github.ref }}
+  group: chat-windows-${{ github.sha }}
   cancel-in-progress: true
 
 env:
@@ -59,8 +60,10 @@ jobs:
           shared-key: chat-windows-lint
           cache-on-failure: true
       - run: cargo clippy --locked --all-targets --all-features -- -D warnings
-      - run: cargo clippy --locked --all-targets -- -D warnings
-      - env:
+      - if: ${{ !cancelled() }}
+        run: cargo clippy --locked --all-targets -- -D warnings
+      - if: ${{ !cancelled() }}
+        env:
           RUSTDOCFLAGS: -D warnings
         run: cargo doc --locked --all-features --no-deps
 
@@ -85,3 +88,23 @@ jobs:
           shared-key: chat-windows-test${{ matrix.features }}
           cache-on-failure: true
       - run: cargo test --locked --all-targets --no-fail-fast ${{ matrix.features }}
+
+  # What only another system compiles.
+  check:
+    name: check (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: chat-windows-check
+          cache-on-failure: true
+      - run: cargo check --locked --all-targets --all-features
