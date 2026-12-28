@@ -4931,8 +4931,8 @@ impl App {
                         Some(crate::model::PinDuration::Days7) => {
                             crate::i18n::gettext(self.locale, "Pinned for 7 days")
                         }
-                        Some(crate::model::PinDuration::Days30) => {
-                            crate::i18n::gettext(self.locale, "Pinned for 30 days")
+                        Some(crate::model::PinDuration::Always) => {
+                            crate::i18n::gettext(self.locale, "Pinned until someone unpins it")
                         }
                         None => crate::i18n::gettext(self.locale, "Pin removed"),
                     };
@@ -10948,10 +10948,7 @@ impl App {
                     }
                     self.window.picker_focus = tab == PickerTab::Emoji;
                     if tab == PickerTab::Emoji {
-                        crate::emoji::prewarm(
-                            ctx,
-                            crate::ui::picker::first_page(&self.settings.recent_emoji),
-                        );
+                        crate::ui::picker::prewarm(ctx, &self.settings.recent_emoji);
                     }
                     self.window.emoji_selected = 0;
                     self.window.emoji_jump = None;
@@ -11018,7 +11015,7 @@ impl App {
                     .iter()
                     .map(|(emoji, _)| emoji.clone())
                     .collect();
-                crate::emoji::prewarm(ctx, crate::ui::picker::first_page(&frequent));
+                crate::ui::picker::prewarm(ctx, &frequent);
                 self.window.picker_search.clear();
                 self.window.picker_focus = true;
                 self.window.emoji_selected = 0;
@@ -26636,8 +26633,8 @@ mod tests {
             ),
             (Some(crate::model::PinDuration::Days7), "Pinned for 7 days"),
             (
-                Some(crate::model::PinDuration::Days30),
-                "Pinned for 30 days",
+                Some(crate::model::PinDuration::Always),
+                "Pinned until someone unpins it",
             ),
             (None, "Pin removed"),
         ] {
