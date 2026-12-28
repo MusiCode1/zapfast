@@ -5984,11 +5984,15 @@ impl App {
                 self.handle_clipboard_image(result, write_clipboard_image);
             }
             Event::StickerPicture {
+                request,
                 path,
                 width,
                 height,
                 transparent,
             } => {
+                if request != self.window.sticker_picture_request {
+                    return;
+                }
                 self.picked_from_disk(&path);
                 self.window.sticker_draft = Some(crate::model::StickerDraft {
                     source: path,
@@ -6118,7 +6122,10 @@ impl App {
                         Some(crate::model::PictureEdit::reopened(target, origin));
                 }
             }
-            Event::StickerPackPreview(result) => {
+            Event::StickerPackPreview { request, result } => {
+                if request != self.window.sticker_preview_request {
+                    return;
+                }
                 self.window.sticker_preview_pending = false;
                 match result {
                     Ok(preview) => self.window.sticker_preview = Some(preview),
@@ -11037,12 +11044,19 @@ impl App {
                     self.window.sticker_preview = None;
                     self.window.sticker_preview_pending = true;
                     self.window.dialog = Some(Dialog::StickerPack);
-                    self.backend
-                        .send(Command::ViewStickerPack { chat, message });
+                    let request = self.next_request();
+                    self.window.sticker_preview_request = request;
+                    self.backend.send(Command::ViewStickerPack {
+                        chat,
+                        message,
+                        request,
+                    });
                 }
             }
             Action::PickStickerPicture => {
-                self.backend.send(Command::PickStickerPicture);
+                let request = self.next_request();
+                self.window.sticker_picture_request = request;
+                self.backend.send(Command::PickStickerPicture { request });
             }
             Action::MakeSticker { send } => {
                 if let Some(draft) = self.window.sticker_draft.take() {
@@ -18458,6 +18472,7 @@ mod tests {
             .unwrap();
         events
             .send(Event::StickerPicture {
+                request: 0,
                 path: PathBuf::from("synthetic-sticker.png"),
                 width: 32,
                 height: 32,
@@ -31620,13 +31635,15 @@ mod tests {
         };
         assert!(searches(&mut commands).is_empty(), "nothing to ask yet");
         app.apply(Action::ChatSearch("eng".into()), &ctx);
+        let replaced = app.window.chat_search_request;
         app.apply(Action::ChatSearch(" engine ".into()), &ctx);
+        let engine = app.window.chat_search_request;
         assert_eq!(
             searches(&mut commands),
             [("eng".to_owned(), false), ("engine".to_owned(), false)]
         );
         assert!(app.window.chat_search_pending);
-        // Answers are numbered in the order the searches were asked.
+        // An answer carries the number of the search it was asked with.
         let hits = |request, query: &str, from: Option<i64>, until: Option<i64>, ids: &[&str]| {
             Event::ChatHits {
                 chat: chat.into(),
@@ -31639,12 +31656,12 @@ mod tests {
             }
         };
         // The answer to the query already replaced arrives too late.
-        events.send(hits(1, "eng", None, None, &["old"])).unwrap();
+        events.send(hits(replaced, "eng", None, None, &["old"])).unwrap();
         app.handle_events();
         assert!(app.window.chat_search_hits.is_empty());
         assert!(app.window.chat_search_pending);
         events
-            .send(hits(2, "engine", None, None, &["m1", "m2"]))
+            .send(hits(engine, "engine", None, None, &["m1", "m2"]))
             .unwrap();
         app.handle_events();
         assert_eq!(app.window.chat_search_hits.len(), 2);
@@ -31659,7 +31676,9 @@ mod tests {
             "the calendar follows the pick"
         );
         assert!(!app.window.chat_search_calendar, "picking a day closes it");
-        events.send(hits(2, "engine", None, None, &["m3"])).unwrap();
+        events
+            .send(hits(engine, "engine", None, None, &["m3"]))
+            .unwrap();
         app.handle_events();
         assert_eq!(
             app.window.chat_search_hits.len(),
@@ -31667,8 +31686,9 @@ mod tests {
             "still the earlier list"
         );
         let (from, until) = app.chat_search_range();
+        let on_day = app.window.chat_search_request;
         events
-            .send(hits(3, "engine", from, until, &["m1"]))
+            .send(hits(on_day, "engine", from, until, &["m1"]))
             .unwrap();
         app.handle_events();
         assert_eq!(app.window.chat_search_hits.len(), 1);

@@ -1350,7 +1350,7 @@ impl Worker {
 
     /// Downloads a pack shared in a chat into the cache and shows it. A pack
     /// opened before shows again without downloading.
-    pub(super) fn view_sticker_pack(&mut self, chat: &str, message: &str) {
+    pub(super) fn view_sticker_pack(&mut self, chat: &str, message: &str, request: u64) {
         let pack = self
             .archive
             .raw(chat, message)
@@ -1365,11 +1365,14 @@ impl Worker {
                     .cloned()
             });
         let Some(pack) = pack else {
-            self.emit(Event::StickerPackPreview(Err(crate::i18n::gettext(
-                self.locale,
-                "This sticker pack is no longer available",
-            )
-            .into_owned())));
+            self.emit(Event::StickerPackPreview {
+                request,
+                result: Err(crate::i18n::gettext(
+                    self.locale,
+                    "This sticker pack is no longer available",
+                )
+                .into_owned()),
+            });
             return;
         };
         let name = pack.name.clone().unwrap_or_default();
@@ -1392,21 +1395,28 @@ impl Worker {
             .find(|listed| listed.dir == dir);
         if let Some(mut cached) = cached {
             cached.name = name;
-            self.emit(Event::StickerPackPreview(Ok((cached, publisher))));
+            self.emit(Event::StickerPackPreview {
+                request,
+                result: Ok((cached, publisher)),
+            });
             return;
         }
         let Some(client) = self.client.clone() else {
-            self.emit(Event::StickerPackPreview(Err(crate::i18n::gettext(
-                self.locale,
-                "Connect to WhatsApp to open this sticker pack",
-            )
-            .into_owned())));
+            self.emit(Event::StickerPackPreview {
+                request,
+                result: Err(crate::i18n::gettext(
+                    self.locale,
+                    "Connect to WhatsApp to open this sticker pack",
+                )
+                .into_owned()),
+            });
             return;
         };
         if attachment_is_too_large(pack.file_length) {
-            self.emit(Event::StickerPackPreview(Err(attachment_limit_text(
-                self.locale,
-            ))));
+            self.emit(Event::StickerPackPreview {
+                request,
+                result: Err(attachment_limit_text(self.locale)),
+            });
             return;
         }
         let commands = self.commands.clone();
@@ -1453,7 +1463,7 @@ impl Worker {
                 ))
             }
             .await;
-            let _ = commands.send(Command::StickerPackViewed { result });
+            let _ = commands.send(Command::StickerPackViewed { request, result });
         });
     }
 

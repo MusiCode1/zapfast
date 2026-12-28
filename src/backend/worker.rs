@@ -9872,7 +9872,7 @@ impl Worker {
                     waker.wake();
                 });
             }
-            Command::PickStickerPicture => {
+            Command::PickStickerPicture { request } => {
                 let commands = self.commands.clone();
                 let locale = self.locale;
 
@@ -9892,11 +9892,12 @@ impl Worker {
                         // Ignore file-picker cancellation.
                         None => Err(String::new()),
                     };
-                    let _ = commands.send(Command::StickerPicturePicked { result });
+                    let _ = commands.send(Command::StickerPicturePicked { request, result });
                 });
             }
-            Command::StickerPicturePicked { result } => match result {
+            Command::StickerPicturePicked { request, result } => match result {
                 Ok((path, width, height, transparent)) => self.emit(Event::StickerPicture {
+                    request,
                     path,
                     width,
                     height,
@@ -10480,10 +10481,14 @@ impl Worker {
             Command::GifAnimated { id, path } => {
                 self.emit(Event::GifAnimated { id, path });
             }
-            Command::ViewStickerPack { chat, message } => self.view_sticker_pack(&chat, &message),
-            Command::StickerPackViewed { result } => {
+            Command::ViewStickerPack {
+                chat,
+                message,
+                request,
+            } => self.view_sticker_pack(&chat, &message, request),
+            Command::StickerPackViewed { request, result } => {
                 let result = result.map_err(|error| sticker_failure(self.locale, &error));
-                self.emit(Event::StickerPackPreview(result));
+                self.emit(Event::StickerPackPreview { request, result });
             }
             Command::AddStickerPack { dir, name } => self.add_sticker_pack(&dir, &name),
             Command::SendStickerPack { chat, dir } => self.send_sticker_pack(chat, dir),

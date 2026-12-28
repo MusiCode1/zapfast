@@ -288,6 +288,11 @@ pub struct Window {
     pub sticker_preview: Option<(StickerPack, String)>,
     /// Whether the viewed pack is still downloading.
     pub sticker_preview_pending: bool,
+    /// The number of the last shared pack asked for, so an answer to an
+    /// older question, or another window's, is not shown here.
+    pub(super) sticker_preview_request: u64,
+    /// The same for the picture picked for the sticker maker.
+    pub(super) sticker_picture_request: u64,
     /// A pack just created here, selected once the backend lists it.
     pub(super) sticker_pack_created: Option<String>,
     /// The wheel step, and on Linux the touchpad's scale, glide and axis
@@ -505,6 +510,8 @@ impl Window {
             sticker_pack_created: None,
             sticker_preview: None,
             sticker_preview_pending: false,
+            sticker_preview_request: 0,
+            sticker_picture_request: 0,
             sticker_draft: None,
             picture_edit: None,
             picture_inspecting: None,

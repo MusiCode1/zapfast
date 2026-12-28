@@ -39,10 +39,10 @@ pub(crate) fn headless_windows(
 ) {
     ctx.set_embed_viewports(false);
     egui::Context::set_immediate_viewport_renderer(move |ctx, mut window| {
-        let input = egui::RawInput {
-            viewport_id: window.ids.this,
-            ..input(window.ids.this)
-        };
+        let this = window.ids.this;
+        let mut input = input(this);
+        input.viewport_id = this;
+        input.viewports.entry(this).or_default();
         let mut output = ctx.run_ui(input, |ui| (window.viewport_ui_cb)(ui));
         output.textures_delta.clear();
     });

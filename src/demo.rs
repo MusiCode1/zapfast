@@ -12327,6 +12327,7 @@ mod tests {
         save(50, 10);
         app.apply_backend_event(
             Event::StickerPicture {
+                request: 0,
                 path: photo.clone(),
                 width: 50,
                 height: 10,
@@ -32477,11 +32478,10 @@ mod tests {
         app.attach(&ctx);
         app.window.dialog = Some(crate::model::Dialog::About);
         render(&mut app, &ctx);
-        let texture = ctx
-            .data_mut(|data| {
-                data.get_temp::<egui::TextureHandle>(egui::Id::unique(("zapfast-mark", 44_usize)))
-            })
-            .expect("the mark was drawn at 44 pixels");
+        let texture = crate::shared::data(&ctx, |data| {
+            data.get_temp::<egui::TextureHandle>(egui::Id::unique(("zapfast-mark", 44_usize)))
+        })
+        .expect("the mark was drawn at 44 pixels");
         assert_eq!(texture.resolution(), [44, 44]);
     }
 

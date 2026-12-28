@@ -987,9 +987,11 @@ pub enum Command {
     ViewStickerPack {
         chat: ChatId,
         message: String,
+        request: u64,
     },
     /// Internal: a shared sticker pack finished downloading.
     StickerPackViewed {
+        request: u64,
         result: Result<(StickerPack, String), String>,
     },
     /// Copies a viewed pack into the packs here.
@@ -1003,10 +1005,13 @@ pub enum Command {
         dir: PathBuf,
     },
     /// Chooses a picture to make a sticker from.
-    PickStickerPicture,
+    PickStickerPicture {
+        request: u64,
+    },
     /// Internal: the chosen picture, its size, and whether it has see-through
     /// pixels; or an empty error when the choice was cancelled.
     StickerPicturePicked {
+        request: u64,
         result: Result<(PathBuf, u32, u32, bool), String>,
     },
     /// Makes a sticker from a picture, then adds it to favorites or, with a
@@ -1740,6 +1745,7 @@ pub enum Event {
     /// A picture chosen for the sticker maker: its file, size, and whether it
     /// has see-through pixels.
     StickerPicture {
+        request: u64,
         path: PathBuf,
         width: u32,
         height: u32,
@@ -1769,7 +1775,10 @@ pub enum Event {
     },
     /// A shared sticker pack, ready to view, with its publisher; or why it
     /// could not be opened.
-    StickerPackPreview(Result<(StickerPack, String), String>),
+    StickerPackPreview {
+        request: u64,
+        result: Result<(StickerPack, String), String>,
+    },
     /// Favorite stickers, packs, recent stickers, and stickers others sent,
     /// for the picker, with the emojis each sticker is tagged with.
     Stickers {
