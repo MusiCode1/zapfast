@@ -1,5 +1,5 @@
 diff --git a/crates/eframe/src/native/glow_integration.rs b/crates/eframe/src/native/glow_integration.rs
-index d3b1cf8..6ade368 100644
+index d3b1cf8..46b2c81 100644
 --- a/crates/eframe/src/native/glow_integration.rs
 +++ b/crates/eframe/src/native/glow_integration.rs
 @@ -503,6 +503,16 @@ impl WinitApp for GlowWinitApp<'_> {
@@ -37,16 +37,19 @@ index d3b1cf8..6ade368 100644
  
              self.integration.pre_update();
  
-@@ -1766,6 +1781,17 @@ fn is_viewport_or_descendant_visible(
+@@ -1766,6 +1781,20 @@ fn is_viewport_or_descendant_visible(
      })
  }
  
 +/// Whether an immediate viewport inside this one may be visible, even if this one isn't.
-+fn is_immediate_child_visible(viewports: &OrderedViewportIdMap<Viewport>, viewport_id: ViewportId) -> bool {
++fn is_immediate_child_visible(
++    viewports: &OrderedViewportIdMap<Viewport>,
++    viewport_id: ViewportId,
++) -> bool {
 +    viewports.values().any(|child| {
 +        child.ids.parent == viewport_id
 +            && child.ids.this != viewport_id // ROOT is its own parent; avoid self-recursion.
-+            && child.class == ViewportClass::Immediate
++            && child.viewport_ui_cb.is_none() // It is immediate.
 +            && (child.info.visible().unwrap_or(true)
 +                || is_immediate_child_visible(viewports, child.ids.this))
 +    })
@@ -149,7 +152,7 @@ index 26f7683..f73dd70 100644
                          .run_ui_and_paint(event_loop, window_id, PassMode::Full)
                  }
 diff --git a/crates/eframe/src/native/wgpu_integration.rs b/crates/eframe/src/native/wgpu_integration.rs
-index e2f1a44..f8e8cb1 100644
+index e2f1a44..d73db58 100644
 --- a/crates/eframe/src/native/wgpu_integration.rs
 +++ b/crates/eframe/src/native/wgpu_integration.rs
 @@ -415,6 +415,16 @@ impl WinitApp for WgpuWinitApp<'_> {
@@ -195,7 +198,7 @@ index e2f1a44..f8e8cb1 100644
 +    viewports.values().any(|child| {
 +        child.ids.parent == viewport_id
 +            && child.ids.this != viewport_id // ROOT is its own parent; avoid self-recursion.
-+            && child.class == ViewportClass::Immediate
++            && child.viewport_ui_cb.is_none() // It is immediate.
 +            && (child.info.visible().unwrap_or(true)
 +                || is_immediate_child_visible(viewports, child.ids.this))
 +    })
