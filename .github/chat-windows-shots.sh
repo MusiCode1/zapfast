@@ -37,3 +37,5 @@ for theme in "" ,light; do
   wait $app
 done
 ls -la shots
+
+# Taken again when the shortcut hint began to end before its button.
