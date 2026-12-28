@@ -263,7 +263,11 @@ impl Desk {
     }
 
     fn viewport(&self, id: u64) -> ViewportId {
-        self.app.windows.chat(id).expect("an open window").viewport()
+        self.app
+            .windows
+            .chat(id)
+            .expect("an open window")
+            .viewport()
     }
 
     /// Gives the focus to a chat's window, or to the main one.
@@ -715,7 +719,12 @@ fn the_keys_of_a_chats_window_are_about_that_window() {
     desk.press(Key::ArrowDown, Modifiers::ALT);
     assert_eq!(desk.app.window.open_chat.as_deref(), Some(BOB));
     // Its place in the list still brings it forward.
-    desk.app.windows.chat_mut(ann).unwrap().window.focus_composer = false;
+    desk.app
+        .windows
+        .chat_mut(ann)
+        .unwrap()
+        .window
+        .focus_composer = false;
     desk.press(Key::Num1, Modifiers::COMMAND);
     assert_eq!(desk.app.window.open_chat.as_deref(), Some(BOB));
 

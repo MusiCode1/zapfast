@@ -383,8 +383,14 @@ mod tests {
             (Action::CloseWindow, Route::Here),
             (Action::ShowDialog(Dialog::Shortcuts), Route::Here),
             (Action::ShowDialog(Dialog::CreatePoll(chat())), Route::Here),
-            (Action::ShowDialog(Dialog::ConfirmClearChat(chat())), Route::Here),
-            (Action::OpenUrl("https://example.com".to_owned()), Route::Here),
+            (
+                Action::ShowDialog(Dialog::ConfirmClearChat(chat())),
+                Route::Here,
+            ),
+            (
+                Action::OpenUrl("https://example.com".to_owned()),
+                Route::Here,
+            ),
             (
                 Action::OpenUrl("https://call.whatsapp.com/voice/AbCd123".to_owned()),
                 Route::Main,
@@ -394,7 +400,10 @@ mod tests {
             (Action::Open(Page::Settings), Route::Main),
             (Action::Open(Page::Calls), Route::Nowhere),
             (Action::ShowDialog(Dialog::NewChat), Route::Main),
-            (Action::ShowDialog(Dialog::AddGroupMembers(chat())), Route::Main),
+            (
+                Action::ShowDialog(Dialog::AddGroupMembers(chat())),
+                Route::Main,
+            ),
             (
                 Action::ReplyPrivately {
                     chat: chat(),

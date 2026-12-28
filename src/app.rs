@@ -14692,7 +14692,8 @@ impl App {
         }
         // After the view and its actions, so a change this frame starts the
         // pause from now. Nobody types behind the lock screen.
-        if !frame.locked && let Some(wait) = self.watch_link_preview(ctx.input(|input| input.time))
+        if !frame.locked
+            && let Some(wait) = self.watch_link_preview(ctx.input(|input| input.time))
         {
             ctx.request_repaint_after(wait);
         }

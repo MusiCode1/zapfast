@@ -31685,7 +31685,10 @@ mod tests {
             } else if row == 1.0 {
                 assert_eq!(picked, None);
                 assert!(app.window.camera.is_some(), "Take photo opens the camera");
-                assert_eq!(app.window.camera_chat, Some((app.account().id.clone(), chat)));
+                assert_eq!(
+                    app.window.camera_chat,
+                    Some((app.account().id.clone(), chat))
+                );
             } else if row == 2.0 {
                 assert_eq!(picked, Some(true), "documents open the file picker");
                 assert_eq!(app.window.dialog, None);

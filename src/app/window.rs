@@ -10,9 +10,9 @@ use std::path::PathBuf;
 use std::time::Instant;
 
 use super::{
-    AttachmentId, CallTexture, ComposerMention, ComposerPreview, DropHover, EditDraft, InfoExpanded, InfoFocus,
-    JumpHighlight, PasteKeys, PendingFollow, PendingPaste, ScrollRoute, Staged, Sweep,
-    UnreadDivider,
+    AttachmentId, CallTexture, ComposerMention, ComposerPreview, DropHover, EditDraft,
+    InfoExpanded, InfoFocus, JumpHighlight, PasteKeys, PendingFollow, PendingPaste, ScrollRoute,
+    Staged, Sweep, UnreadDivider,
 };
 use crate::audio::Recorder;
 use crate::image_preview::PreviewState;

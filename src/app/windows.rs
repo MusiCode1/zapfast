@@ -21,8 +21,8 @@ use crate::theme::Palette;
 
 mod policy;
 
-use policy::{Fate, Owner, Place, Route, Standing};
 pub(super) use policy::WindowId;
+use policy::{Fate, Owner, Place, Route, Standing};
 
 /// The size a chat's window opens with, and its least, in points.
 const SIZE: egui::Vec2 = egui::vec2(480.0, 720.0);
@@ -393,9 +393,7 @@ impl App {
         };
         match policy::owner(event) {
             Owner::Main => WindowId::Main,
-            Owner::Chat(chat) => {
-                find(&|window| window.window.open_chat.as_deref() == Some(chat))
-            }
+            Owner::Chat(chat) => find(&|window| window.window.open_chat.as_deref() == Some(chat)),
             Owner::Info(chat) => {
                 let panel = find(&|window| {
                     window
@@ -476,7 +474,7 @@ impl App {
 
     /// Leaves an action that brings a chat on screen to that chat's own
     /// window, which comes forward. Answers it back when there is none.
-    fn leave_to_own_window(&mut self, account: &AccountId, action: Action) -> Option<Action> {
+    pub(super) fn leave_to_own_window(&mut self, account: &AccountId, action: Action) -> Option<Action> {
         let Some(id) = policy::opens(&action)
             .and_then(|(named, chat)| self.showing(named.unwrap_or(account), chat))
         else {
