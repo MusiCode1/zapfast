@@ -14,7 +14,7 @@ use crate::i18n::Locale;
 use crate::image_preview::PreviewState;
 use crate::model::{
     AccountId, Action, Chat, ChatFilter, ChatId, ChatMedia, Contact, Content, Delivery, Dialog,
-    Gif, InfoPanel, InfoView, Label, Media, MediaState, MembersReturn, Message, OnceMedia, Page,
+    InfoPanel, InfoView, Label, Media, MediaState, MembersReturn, Message, OnceMedia, Page,
     PickerTab, Scroll, SidebarDisplayMode, StickerPack, StickerShelf, Toast, ToastKind,
 };
 use crate::nav::Location;
@@ -15890,7 +15890,7 @@ fn composer_format_spans(
 mod tests {
     use super::*;
     use crate::model::{
-        ChatKind, Content, Dialog, GifError, Media, MediaState, ReplyTarget, ToastKind,
+        ChatKind, Content, Dialog, Gif, GifError, Media, MediaState, ReplyTarget, ToastKind,
     };
 
     fn composer_undo_boundary_frame(
