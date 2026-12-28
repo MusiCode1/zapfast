@@ -72,7 +72,7 @@ pub fn respond(app: &mut App) {
             // No network offline: only the sample's own site has a card.
             Command::FetchLinkPreview { url } => {
                 let preview = link_preview(&url);
-                app.link_preview_arrived(url, preview);
+                app.link_preview_arrived(&url, preview.as_ref());
             }
             Command::SendText {
                 chat,

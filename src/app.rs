@@ -516,6 +516,15 @@ pub(crate) struct InfoExpanded {
     pub common_groups: bool,
 }
 
+/// What the start of a window's frame leaves for its end.
+struct WindowFrame {
+    locked: bool,
+    /// The place a launch reopened, when this frame is the first to touch it.
+    first_touch: Option<(AccountId, Option<ChatId>)>,
+    /// Keeps the text cursor steady while the window is drawn.
+    _cursor_style: Option<crate::motion::CursorStyleGuard>,
+}
+
 /// The "unread messages" divider of the open chat. It stays until another
 /// chat opens, like on the phone.
 #[derive(Clone, Debug, PartialEq)]
@@ -629,6 +638,8 @@ struct DropHover {
 pub struct App {
     /// What the window shows: its open chat, composer, dialogs and scrolling.
     pub window: Window,
+    /// The chats in windows of their own, and which window is in place.
+    windows: windows::Windows,
     pub dirs: AppDirs,
     pub settings: Settings,
     /// Writes settings and the account roster on a thread of its own, so
@@ -716,13 +727,6 @@ pub struct App {
     media_hold: Option<crate::media_pause::Hold>,
     /// Only the real app pauses other apps' media, never tests or demos.
     pauses_media: bool,
-    /// The camera, while it is open to take a photo.
-    pub camera: Option<crate::camera::Viewfinder>,
-    /// The account and chat the camera was opened for, the only ones its
-    /// photo goes to: a chat id means something only in its own account.
-    pub camera_chat: Option<(AccountId, ChatId)>,
-    /// The viewfinder's picture on the GPU.
-    pub camera_texture: Option<CallTexture>,
     /// Edits that failed to write. The staged picture is still the one without
     /// them, so it cannot be sent until they are kept again or given up.
     pub picture_unsaved: std::collections::HashMap<AttachmentId, crate::model::PictureOrigin>,
@@ -1041,6 +1045,15 @@ pub struct Staged {
     pub preview: Option<std::sync::Arc<egui::ColorImage>>,
 }
 
+impl Staged {
+    /// Drops the texture, which went with its egui context.
+    fn detach(&mut self) {
+        if let Pending::Picture { texture, .. } = &mut self.item {
+            *texture = None;
+        }
+    }
+}
+
 impl App {
     /// Stages an attachment and answers with the identity the backend names
     /// when it is done with it.
@@ -1136,9 +1149,15 @@ impl App {
             .iter_mut()
             .flat_map(|account| account.attachment_drafts.values_mut())
             .flat_map(|draft| &mut draft.pending);
+        let windows = self
+            .windows
+            .chats
+            .iter_mut()
+            .flat_map(|chat| &mut chat.window.pending);
         self.window
             .pending
             .iter_mut()
+            .chain(windows)
             .chain(parked)
             .find(|staged| staged.id == id)
     }
@@ -1152,8 +1171,11 @@ impl App {
     /// the one on screen: a picture waiting in another account is still a
     /// picture, and coming back to it must still know where it came from.
     pub fn forget_unstaged_pictures(&mut self) {
-        let mut live: Vec<AttachmentId> =
-            self.window.pending.iter().map(|staged| staged.id).collect();
+        let mut live: Vec<AttachmentId> = self
+            .every_window()
+            .flat_map(|window| &window.pending)
+            .map(|staged| staged.id)
+            .collect();
         for account in &self.accounts {
             for draft in account.attachment_drafts.values() {
                 live.extend(draft.pending.iter().map(|staged| staged.id));
@@ -1162,7 +1184,10 @@ impl App {
         self.picture_origins.retain(|id, _| live.contains(id));
         self.picture_applying.retain(|id, _| live.contains(id));
         self.picture_unsaved.retain(|id, _| live.contains(id));
-        self.window.picture_reopen = self.window.picture_reopen.filter(|id| live.contains(id));
+        let chats = self.windows.chats.iter_mut().map(|chat| &mut chat.window);
+        for window in std::iter::once(&mut self.window).chain(chats) {
+            window.picture_reopen = window.picture_reopen.filter(|id| live.contains(id));
+        }
     }
 }
 
@@ -1657,6 +1682,7 @@ impl App {
         };
         let mut app = Self {
             window,
+            windows: windows::Windows::default(),
             dirs,
             settings,
             locale,
@@ -1702,9 +1728,6 @@ impl App {
             voice_wanted: None,
             media_hold: None,
             pauses_media: false,
-            camera: None,
-            camera_chat: None,
-            camera_texture: None,
             picture_unsaved: Default::default(),
             picture_applying: Default::default(),
             picture_origins: Default::default(),
@@ -1983,7 +2006,7 @@ impl App {
         self.forget_unstaged_pictures();
         self.window.reply_to = None;
         self.window.editing = None;
-        self.camera = None;
+        self.window.camera = None;
         self.window.emoji_start = None;
         self.window.mention_start = None;
     }
@@ -2156,6 +2179,7 @@ impl App {
         self.window.selection_anchor = None;
         self.window.sweep = None;
         self.window.reply_to = None;
+        self.window.reply_when_loaded = None;
         self.window.editing = None;
         self.window.reaction_target = None;
         self.window.reaction_anchor = None;
@@ -2176,17 +2200,12 @@ impl App {
         self.window.unread_divider = None;
         self.window.scroll_anchor = None;
         self.window.dialog = None;
-        self.player.stop();
-        self.video.stop();
-        self.video_chat = None;
-        self.video_status = None;
-        self.video_wanted = None;
+        if self.owns_sound() {
+            self.stop_sound();
+        }
         self.window.motion_playing = None;
-        self.voice_chat = None;
-        self.voice_clip_chat = None;
-        self.voice_wanted = None;
         self.window.recording = None;
-        self.camera = None;
+        self.window.camera = None;
         self.window.image_preview = None;
         self.window.viewer_media.clear();
         self.window.viewer_media_chat = None;
@@ -2292,9 +2311,10 @@ impl App {
         if removing_active {
             self.leave_account();
         }
+        let removed = self.accounts[index].id.clone();
+        self.close_windows_of(&removed);
         self.accounts[index].backend.shutdown();
         // The backend ends its call on the way out; the surface goes with it.
-        let removed = self.accounts[index].id.clone();
         self.forget_call_of(&removed);
         self.clear_account_notifications(&removed);
         let dirs = self.accounts[index].dirs.clone();
@@ -2346,7 +2366,10 @@ impl App {
 
     /// Updates the linked app while no window exists.
     pub fn window_gone(&mut self) {
-        self.flush_open_draft();
+        self.in_every_window(|app| {
+            app.flush_open_draft();
+            app.note_focus(false);
+        });
         self.clear_chat_lock_entry();
         if self.window.dialog == Some(Dialog::UnlockLockedChats) {
             self.window.dialog = None;
@@ -2357,7 +2380,6 @@ impl App {
             self.search_hits.clear();
         }
         self.window_hidden = true;
-        self.window.window_focused = false;
         self.hide_intent = false;
         self.wants_show = false;
         // The window is gone with the full screen it was in; a new one starts
@@ -2386,13 +2408,21 @@ impl App {
             // Messages draws its conversations on a plain background.
             doodles: self.settings.show_wallpaper
                 && self.palette.bubbles != crate::theme::BubbleStyle::Messages,
+            // One image is decoded at a time, the main window's. Another
+            // account's chat, in a window of its own, does without.
             image: self
                 .account()
                 .settings
                 .wallpaper_image
-                .is_some()
-                .then(|| self.wallpaper_image.ready())
-                .flatten(),
+                .as_ref()
+                .filter(|image| {
+                    self.accounts[self.main_index()]
+                        .settings
+                        .wallpaper_image
+                        .as_ref()
+                        == Some(*image)
+                })
+                .and_then(|_| self.wallpaper_image.ready()),
         }
     }
 
@@ -2630,8 +2660,11 @@ impl App {
                 }
                 ControlCommand::OpenChat(request) => {
                     // The chat is only visible in a window, so a run
-                    // started into the tray shows one first.
-                    self.actions.push(Action::ShowWindow);
+                    // started into the tray shows one first. A chat with a
+                    // window of its own brings that one forward instead.
+                    if self.app_lock.is_locked() || !self.has_own_window(&request.chat) {
+                        self.actions.push(Action::ShowWindow);
+                    }
                     // Following a link is the reader asking for the chat, so
                     // its first history load may wake the phone (#842). The
                     // action runs beside the StartChat below, in its account.
@@ -2676,18 +2709,31 @@ impl App {
                 self.actions.push(Action::ShowWindow);
                 continue;
             }
-            self.switch_account(&target.account);
-            match target.message {
-                Some(message) => self.actions.push(Action::OpenMessage {
+            self.open_notified(target);
+        }
+    }
+
+    /// Goes to what a notification was about: in the chat's own window when
+    /// it has one, whatever the main window shows, or else in the main one.
+    fn open_notified(&mut self, target: crate::notify::NotificationTarget) {
+        let action = match target.message {
+            Some(message) => {
+                let open = Action::OpenMessage {
                     chat: target.chat,
                     message,
-                }),
-                // A call's notification brings the window up, where the call
-                // is waiting.
-                None => self.actions.push(Action::ReturnToCall),
+                };
+                match self.leave_to_own_window(&target.account, open) {
+                    Some(open) => open,
+                    None => return,
+                }
             }
-            self.actions.push(Action::ShowWindow);
-        }
+            // A call's notification brings the window up, where the call is
+            // waiting.
+            None => Action::ReturnToCall,
+        };
+        self.switch_account(&target.account);
+        self.actions.push(action);
+        self.actions.push(Action::ShowWindow);
     }
 
     /// The activation token for the window about to be made, once: the
@@ -2879,12 +2925,23 @@ impl App {
             {
                 self.active = index;
                 self.events_hidden = index != real_active;
-                self.deliver_notification(
-                    &pending.chat,
-                    &pending.message,
-                    NOTIFY_MAX_AGE + DELIVERY_AGE_ALLOWANCE,
-                    window_focused,
-                );
+                let deliver = |app: &mut Self, focused: bool| {
+                    app.deliver_notification(
+                        &pending.chat,
+                        &pending.message,
+                        NOTIFY_MAX_AGE + DELIVERY_AGE_ALLOWANCE,
+                        focused,
+                    );
+                };
+                match self.showing(&pending.account, &pending.chat) {
+                    Some(id) => {
+                        self.in_window(windows::WindowId::Chat(id), |app| {
+                            let focused = app.window.window_focused;
+                            deliver(app, focused);
+                        });
+                    }
+                    None => deliver(self, window_focused),
+                }
             }
         }
         self.active = real_active;
@@ -3079,23 +3136,17 @@ impl App {
         self.call_local_texture = None;
         self.call_remote_texture = None;
         self.call_member_textures.clear();
-        self.camera_texture = None;
-        self.window.picture_texture = None;
-        self.window.picture_marks = Default::default();
-        for staged in self.window.pending.iter_mut().chain(
-            self.accounts
-                .iter_mut()
-                .flat_map(|account| account.attachment_drafts.values_mut())
-                .flat_map(|draft| draft.pending.iter_mut()),
-        ) {
-            if let Pending::Picture { texture, .. } = &mut staged.item {
-                *texture = None;
-            }
+        self.window.detach();
+        self.detach_chat_windows();
+        for staged in self
+            .accounts
+            .iter_mut()
+            .flat_map(|account| account.attachment_drafts.values_mut())
+            .flat_map(|draft| draft.pending.iter_mut())
+        {
+            staged.detach();
         }
         self.video.attach(ctx);
-        if let Some(preview) = &mut self.window.image_preview {
-            preview.clear_prefetch();
-        }
         #[cfg(any(test, feature = "demo"))]
         for account in &self.accounts {
             account.backend.attach_demo_window(ctx);
@@ -3139,13 +3190,9 @@ impl App {
         self.theme_transition = fastframe_theme::Transition::default();
         self.zoom_applied = false;
         self.window_hidden = false;
-        self.window.paste_keys = PasteKeys::default();
         self.hide_intent = false;
         self.wants_show = false;
         self.reopen = false;
-        // A new window starts with nothing focused: a message list that had
-        // focus in the last one does not hold it back from the composer.
-        self.window.messages_focused = false;
         self.refocus_composer(ctx);
         // Before the tray: muda keeps the first menu handler it is given, and
         // the tray installs one when it makes its item on the first window.
@@ -3217,9 +3264,7 @@ impl App {
         self.conversations.remove(id);
         // The recorded places belong to the account on screen, and chat ids
         // repeat across accounts.
-        if !self.events_hidden {
-            self.window.nav_history.forget(id);
-        }
+        self.each_window(|window| window.nav_history.forget(id));
         self.drafts.remove(id);
         self.draft_mentions.remove(id);
         self.attachment_drafts.remove(id);
@@ -3243,19 +3288,22 @@ impl App {
     /// hits and dialogs, and, when it is open, the conversation with its
     /// composer, recording and playback. Keeping a draft is up to the caller.
     fn leave_chat(&mut self, id: &str) {
-        if !self.events_hidden && self.window.open_chat.as_deref() == Some(id) {
-            self.invalidate_composer_undo();
-        }
         self.clear_chat_notifications(id);
         self.search_hits.retain(|message| message.chat != id);
         // A locked or deleted chat keeps none of its pinned words on screen.
         self.pins.remove(id);
         self.chat_pins.remove(id);
-        if self.events_hidden {
-            if self.account_chat() == Some(id) {
-                self.forget_account_chat();
-            }
-            return;
+        if self.remembered_chat.as_deref() == Some(id) {
+            self.remembered_chat = None;
+        }
+        self.in_account_windows(|app| app.take_chat_away(id));
+    }
+
+    /// Takes a chat off the window in place, as [`Self::leave_chat`] does in
+    /// every window of the account.
+    fn take_chat_away(&mut self, id: &str) {
+        if self.window.open_chat.as_deref() == Some(id) {
+            self.invalidate_composer_undo();
         }
         if self
             .window
@@ -3305,8 +3353,10 @@ impl App {
             self.window.emoji_jump = None;
             self.window.dialog = None;
             self.window.recording = None;
-            self.camera = None;
-            self.player.stop();
+            self.window.camera = None;
+            if self.owns_sound() {
+                self.player.stop();
+            }
         }
     }
 
@@ -4528,6 +4578,7 @@ impl App {
         let mut removed = Vec::new();
         let mut deferred = Vec::new();
         let real_active = self.active;
+        self.windows.main_active = Some(real_active);
         for index in 0..self.accounts.len() {
             let events = self.accounts[index].backend.poll();
             if events.is_empty() {
@@ -4544,13 +4595,21 @@ impl App {
                     continue;
                 }
                 self.events_hidden = !live;
-                self.apply_backend_event(event, live);
+                match self.event_window(&event) {
+                    windows::WindowId::Main => self.apply_backend_event(event, live),
+                    // Its window shows the account, whichever the main one
+                    // shows.
+                    window => {
+                        self.in_window(window, |app| app.apply_backend_event(event, true));
+                    }
+                }
                 self.events_hidden = false;
             }
             let queued: Vec<_> = self.actions.drain(pending_before..).collect();
             deferred.extend(queued.into_iter().map(|action| (origin.clone(), action)));
             self.active = real_active;
         }
+        self.windows.main_active = None;
         self.deferred_account_actions.extend(deferred);
         for index in removed.into_iter().rev() {
             self.finish_removed(index);
@@ -4605,12 +4664,13 @@ impl App {
             } => {
                 self.rekey_typing(&from, &to);
                 self.rekey_pending_notifications(&from, &to);
-                if !self.events_hidden
-                    && let Some(Dialog::ConfirmBlock { chat, .. }) = &mut self.window.dialog
-                    && chat == &from
-                {
-                    *chat = to;
-                }
+                self.each_window(|window| {
+                    if let Some(Dialog::ConfirmBlock { chat, .. }) = &mut window.dialog
+                        && chat == &from
+                    {
+                        chat.clone_from(&to);
+                    }
+                });
                 self.blocklist = state;
                 self.apply_backend_event(Event::Chats(chats), live);
             }
@@ -4632,33 +4692,38 @@ impl App {
                 // Only this event's own account is touched: the composer
                 // state is the window's, and may belong to another account.
                 let origin = self.account().id.clone();
-                // Turned back on, the text is asked about afresh.
-                if !disabled
-                    && self
-                        .window
-                        .preview_seen
-                        .as_ref()
-                        .is_some_and(|seen| seen.0 == origin)
-                {
-                    self.window.preview_seen = None;
-                }
-                // A card already above the composer goes with the setting,
-                // and a hidden account's loading one, whose answer is lost.
-                if disabled
-                    && self
-                        .window
-                        .composer_preview
-                        .as_ref()
-                        .is_some_and(|preview| {
+                self.in_every_window(|app| {
+                    // Turned back on, the text is asked about afresh.
+                    if !disabled
+                        && app
+                            .window
+                            .preview_seen
+                            .as_ref()
+                            .is_some_and(|seen| seen.0 == origin)
+                    {
+                        app.window.preview_seen = None;
+                    }
+                    // A card already above the composer goes with the setting,
+                    // and a hidden account's loading one, whose answer is lost.
+                    if disabled
+                        && app.window.composer_preview.as_ref().is_some_and(|preview| {
                             preview.account == origin
-                                && (!self.events_hidden
+                                && (!app.events_hidden
                                     || preview.state == LinkPreviewState::Loading)
                         })
-                {
-                    self.window.composer_preview = None;
-                }
+                    {
+                        app.window.composer_preview = None;
+                    }
+                });
             }
-            Event::LinkPreview { url, preview } => self.link_preview_arrived(url, preview),
+            Event::LinkPreview { url, preview } => {
+                let origin = self.account().id.clone();
+                self.in_every_window(|app| {
+                    if app.account().id == origin {
+                        app.link_preview_arrived(&url, preview.as_ref());
+                    }
+                });
+            }
             Event::Call(update) => self.handle_call_update(*update),
             Event::PhoneOnlyCall(update) => self.handle_phone_only_call(*update),
             Event::CallDevices(devices) => {
@@ -4908,26 +4973,25 @@ impl App {
                 }
                 self.drop_locked_rows(&newly_locked);
                 self.forward_titles.borrow_mut().clear();
-                if live {
-                    self.window.info_members = None;
-                    self.drop_locked_panel();
+                self.in_account_windows(|app| {
+                    app.window.info_members = None;
+                    app.drop_locked_panel();
                     // A chat the phone unlocked can be listed now.
-                    self.request_info_media_if_unloaded();
-                }
-                if !self.events_hidden
-                    && self
+                    app.request_info_media_if_unloaded();
+                    if app
                         .window
                         .image_preview
                         .as_ref()
                         .filter(|preview| !preview.stands_alone())
                         .map(PreviewState::chat)
                         .is_some_and(|id| {
-                            self.chat(id)
-                                .is_none_or(|chat| chat.locked && !self.locked_folder_open())
+                            app.chat(id)
+                                .is_none_or(|chat| chat.locked && !app.locked_folder_open())
                         })
-                {
-                    self.window.image_preview = None;
-                }
+                    {
+                        app.window.image_preview = None;
+                    }
+                });
                 if let Some(open) = self.account_chat().map(str::to_owned) {
                     if self.chat(&open).is_none_or(|chat| chat.locked) {
                         if live {
@@ -4969,11 +5033,11 @@ impl App {
             }
             Event::ChatUpdated(chat) => {
                 self.handle_chat_updated(*chat, live);
-                if live {
-                    self.window.info_members = None;
+                self.in_account_windows(|app| {
+                    app.window.info_members = None;
                     // A chat unlocked alone opens the way for its waiting panel.
-                    self.request_info_media_if_unloaded();
-                }
+                    app.request_info_media_if_unloaded();
+                });
             }
             Event::Messages {
                 chat,
@@ -4982,8 +5046,8 @@ impl App {
                 complete,
             } => {
                 // A call filed while the Calls page is open joins its list.
-                if live
-                    && self.window.page == Page::Calls
+                if self.main_shows_account()
+                    && self.main_window().page == Page::Calls
                     && messages
                         .iter()
                         .any(|message| matches!(message.content, Content::Call { .. }))
@@ -5093,9 +5157,7 @@ impl App {
             // The worker's word that what the panel lists changed; the
             // transcript's own events are not read for it.
             Event::ChatSharedChanged(chat) => {
-                if live {
-                    self.refresh_info_media(&chat);
-                }
+                self.in_account_windows(|app| app.refresh_info_media(&chat));
             }
             Event::ChatHits {
                 chat,
@@ -5372,9 +5434,7 @@ impl App {
             }
             Event::Contacts(contacts) => {
                 self.forward_titles.borrow_mut().clear();
-                if live {
-                    self.window.info_members = None;
-                }
+                self.each_window(|window| window.info_members = None);
                 for contact in contacts {
                     self.contacts.insert(contact.id.clone(), contact);
                 }
@@ -5471,13 +5531,11 @@ impl App {
                     }
                 }
             }
-            Event::GifAnimated { id, path } => {
-                if live
-                    && let Some(gif) = self.window.gif_results.iter_mut().find(|gif| gif.id == id)
-                {
-                    gif.animated = path;
+            Event::GifAnimated { id, path } => self.each_window(|window| {
+                if let Some(gif) = window.gif_results.iter_mut().find(|gif| gif.id == id) {
+                    gif.animated.clone_from(&path);
                 }
-            }
+            }),
             Event::Stickers {
                 favorites,
                 packs,
@@ -5492,30 +5550,29 @@ impl App {
                 self.stickers_pending = false;
                 self.sticker_import_pending = false;
                 // The picker belongs to the account on screen.
-                if !live {
-                    return;
-                }
-                self.window.sticker_emojis = emojis;
-                // Show a pack made here as soon as it exists. Packs list
-                // newest first, so the first match is the new one.
-                if let Some(name) = self.window.sticker_pack_created.take() {
-                    match self
-                        .sticker_packs
-                        .iter()
-                        .find(|pack| pack.local && pack.name == name)
-                    {
-                        Some(pack) => {
-                            self.window.sticker_shelf = StickerShelf::Pack(pack.dir.clone())
+                self.in_account_windows(|app| {
+                    app.window.sticker_emojis.clone_from(&emojis);
+                    // Show a pack made here as soon as it exists. Packs list
+                    // newest first, so the first match is the new one.
+                    if let Some(name) = app.window.sticker_pack_created.take() {
+                        match app
+                            .sticker_packs
+                            .iter()
+                            .find(|pack| pack.local && pack.name == name)
+                        {
+                            Some(pack) => {
+                                app.window.sticker_shelf = StickerShelf::Pack(pack.dir.clone())
+                            }
+                            None => app.window.sticker_pack_created = Some(name),
                         }
-                        None => self.window.sticker_pack_created = Some(name),
                     }
-                }
-                // A pack deleted on another surface cannot stay selected.
-                if matches!(self.window.sticker_shelf, StickerShelf::Pack(_))
-                    && self.selected_pack().is_none()
-                {
-                    self.window.sticker_shelf = StickerShelf::Recent;
-                }
+                    // A pack deleted on another surface cannot stay selected.
+                    if matches!(app.window.sticker_shelf, StickerShelf::Pack(_))
+                        && app.selected_pack().is_none()
+                    {
+                        app.window.sticker_shelf = StickerShelf::Recent;
+                    }
+                });
             }
             Event::MessageDeleted { chat, id } => {
                 self.cancel_pending_message(&chat, &id);
@@ -6538,10 +6595,12 @@ impl App {
                     self.window.composer.clear();
                     self.window.composer_mentions.clear();
                     // The camera was for one of its chats: it stops too.
-                    self.camera = None;
+                    self.window.camera = None;
                     // The viewer, its album and the thumbnails it cached belong
                     // to the account that left: close it and release the clip.
-                    self.video.stop();
+                    if self.owns_sound() {
+                        self.video.stop();
+                    }
                     self.window.image_preview = None;
                     self.window.viewer_media.clear();
                     self.window.viewer_media_chat = None;
@@ -6609,7 +6668,7 @@ impl App {
             // chat that just became archived: a message arriving in one that was
             // already archived does not close it.
             if live {
-                self.actions.push(Action::CloseChat);
+                self.actions.push(self.close_chat_action());
             } else {
                 self.forget_account_chat();
             }
@@ -6733,10 +6792,13 @@ impl App {
         live: bool,
     ) {
         // A confirmation that is open for this chat is about messages that are
-        // already gone: clearing again would take what arrived since.
-        if matches!(&self.window.dialog, Some(Dialog::ConfirmClearChat(chat)) if chat == id) {
-            self.window.dialog = None;
-        }
+        // already gone: clearing again would take what arrived since. It can
+        // be open in the main window for a chat in one of its own.
+        self.each_window(|window| {
+            if matches!(&window.dialog, Some(Dialog::ConfirmClearChat(chat)) if chat == id) {
+                window.dialog = None;
+            }
+        });
         self.clear_chat_notifications_through(id, through);
         // Clearing a chat also removes its stored draft.
         self.drafts.remove(id);
@@ -7030,7 +7092,7 @@ impl App {
         self.window.reply_to = None;
         // A pending quote belongs to the chat being left, like the
         // quote it would start.
-        self.reply_when_loaded = None;
+        self.window.reply_when_loaded = None;
         self.window.emoji_start = None;
         self.window.mention_start = None;
         self.window.reaction_target = None;
@@ -7240,21 +7302,20 @@ impl App {
         // A locked chat still exists, so its unsent text waits as a draft.
         // Text emptied in the composer clears the stored copy too. A hidden
         // account's composer text is already parked among its drafts.
-        if self.events_hidden {
-            self.leave_chat(id);
-            return;
-        }
-        if self.window.open_chat.as_deref() == Some(id) {
-            self.end_edit();
-            self.save_attachment_draft(id);
-        }
-        if self.window.open_chat.as_deref() == Some(id) && self.window.composer.is_empty() {
+        self.in_account_windows(|app| {
+            if app.window.open_chat.as_deref() == Some(id) {
+                app.park_locked_draft(id);
+            }
+        });
+        self.leave_chat(id);
+    }
+
+    fn park_locked_draft(&mut self, id: &str) {
+        self.end_edit();
+        self.save_attachment_draft(id);
+        if self.window.composer.is_empty() {
             self.store_draft(id, "");
-        }
-        if self.window.open_chat.as_deref() == Some(id)
-            && !self.window.composer.is_empty()
-            && !self.is_untouched_prefill(id, &self.window.composer)
-        {
+        } else if !self.is_untouched_prefill(id, &self.window.composer) {
             let draft = std::mem::take(&mut self.window.composer);
             let mentions = std::mem::take(&mut self.window.composer_mentions);
             self.drafts.insert(id.to_owned(), draft);
@@ -7264,10 +7325,7 @@ impl App {
                 self.drafts.get(id).map(String::as_str).unwrap_or_default(),
             );
         }
-        if self.window.open_chat.as_deref() == Some(id) {
-            self.window.prefilled = None;
-        }
-        self.leave_chat(id);
+        self.window.prefilled = None;
     }
 
     /// Takes back a send the worker refused. Nothing typed or recorded is
@@ -7538,21 +7596,23 @@ impl App {
         }
         // The info panel's listing keeps its own copy of the message, so a
         // picture without a preview stops being blank once its file is there.
-        if let Ok(path) = &result
-            && let Some(listing) = self
-                .window
-                .info_media
-                .as_mut()
-                .filter(|listing| listing.chat == chat)
-            && let Some(row) = listing
-                .media
-                .iter_mut()
-                .chain(listing.docs.iter_mut())
-                .find(|row| row.id == id)
-            && let Some(media) = row.content.media_at_mut(card)
-        {
-            media.path = Some(path.clone());
-            media.state = MediaState::Idle;
+        if let Ok(path) = &result {
+            self.each_window(|window| {
+                if let Some(listing) = window
+                    .info_media
+                    .as_mut()
+                    .filter(|listing| listing.chat == chat)
+                    && let Some(row) = listing
+                        .media
+                        .iter_mut()
+                        .chain(listing.docs.iter_mut())
+                        .find(|row| row.id == id)
+                    && let Some(media) = row.content.media_at_mut(card)
+                {
+                    media.path = Some(path.clone());
+                    media.state = MediaState::Idle;
+                }
+            });
         }
         // The album can hold a message the transcript has not paged in, so its
         // item, and the viewer's own download state, are updated from here,
@@ -7610,9 +7670,10 @@ impl App {
             .as_ref()
             .is_some_and(|(wanted_chat, wanted, _)| wanted_chat == chat && wanted == id);
         let open = self.window.open_chat.as_deref() == Some(chat);
-        // Playback waits belong to the account on screen.
-        let want_video = want_video && !self.events_hidden;
-        let want_voice = want_voice && !self.events_hidden;
+        // Playback waits belong to the window that asked, and its account.
+        let awaited = !self.events_hidden && self.owns_sound();
+        let want_video = want_video && awaited;
+        let want_voice = want_voice && awaited;
         let applied = {
             let Some(message) = self
                 .conversations
@@ -7856,6 +7917,10 @@ impl App {
     /// place is built only when it changed, so an idle frame allocates
     /// nothing.
     fn record_location(&mut self) {
+        // The buttons are the main window's.
+        if self.in_chat_window() {
+            return;
+        }
         if self
             .window
             .nav_history
@@ -7951,12 +8016,19 @@ impl App {
         if self.chat(&id).is_some_and(|chat| chat.locked) && !self.locked_folder_open() {
             return;
         }
-        if self.locked_folder && self.chat(&id).is_some_and(|chat| !chat.locked) {
-            self.close_locked_folder();
-            self.search.clear();
-            self.search_hits.clear();
-        }
         let account = self.account().id.clone();
+        if !self.in_chat_window() {
+            // One window shows a chat at a time.
+            if let Some(own) = self.showing(&account, &id) {
+                self.raise_chat_window(own);
+                return;
+            }
+            if self.locked_folder && self.chat(&id).is_some_and(|chat| !chat.locked) {
+                self.close_locked_folder();
+                self.search.clear();
+                self.search_hits.clear();
+            }
+        }
         self.pending_notifications
             .retain(|pending| pending.account != account || pending.chat != id);
         self.reset_notification_throttle(&id);
@@ -7977,7 +8049,7 @@ impl App {
             self.window.open_message_menu = None;
             self.window.composer_tools_open = false;
             // A photo is for the chat the camera was opened in.
-            self.camera = None;
+            self.window.camera = None;
             self.window.emoji_jump = None;
             self.window.jump_highlight = None;
             if let Some(previous) = self.window.open_chat.take() {
@@ -8027,15 +8099,18 @@ impl App {
             self.window.editing = None;
             // A starred row's pending quote belongs to its own chat too.
             if self
+                .window
                 .reply_when_loaded
                 .as_ref()
                 .is_some_and(|(chat, _)| chat != &id)
             {
-                self.reply_when_loaded = None;
+                self.window.reply_when_loaded = None;
             }
             // A run of voice messages belongs to the chat it started in.
-            self.voice_chat = None;
-            self.voice_wanted = None;
+            if self.owns_sound() {
+                self.voice_chat = None;
+                self.voice_wanted = None;
+            }
             // So does a replied message still loading.
             self.window.pending_follow = None;
             // A page request belongs to the chat it was pressed in.
@@ -8089,6 +8164,10 @@ impl App {
         {
             self.mark_read(&id);
         }
+        // The next start opens the main window alone, on its own chat.
+        if self.in_chat_window() {
+            return;
+        }
         if self.settings.last_chat.as_deref() != Some(id.as_str()) {
             self.settings.last_chat = Some(id.clone());
             self.mark_settings_dirty();
@@ -8102,16 +8181,18 @@ impl App {
     /// Returns keyboard focus to the open conversation when no search or
     /// overlay is active.
     fn refocus_composer(&mut self, ctx: &egui::Context) {
-        let search_focused = ctx.memory(|memory| memory.has_focus(egui::Id::unique("chat-search")));
+        // The chat list's search is the main window's.
+        let searching = !self.in_chat_window()
+            && (!self.search.trim().is_empty()
+                || self.focus_search
+                || ctx.memory(|memory| memory.has_focus(egui::Id::unique("chat-search"))));
         if self.chat_view()
             && self.window.dialog.is_none()
             && self.window.picker.is_none()
             && self.window.reaction_target.is_none()
             && self.window.recording.is_none()
             && self.window.open_chat.is_some()
-            && self.search.trim().is_empty()
-            && !self.focus_search
-            && !search_focused
+            && !searching
             // A reader in the message list stays there: coming back to the
             // window (Alt+Tab, a screen reader dialog) must not lose their
             // place. Still last frame's value here.
@@ -8243,8 +8324,8 @@ impl App {
     /// turned previews off since gets none.
     pub(crate) fn link_preview_arrived(
         &mut self,
-        url: String,
-        preview: Option<crate::model::ComposedPreview>,
+        url: &str,
+        preview: Option<&crate::model::ComposedPreview>,
     ) {
         if self.events_hidden || self.link_previews_disabled {
             // An answer dropped for being hidden must not leave its card
@@ -8277,7 +8358,7 @@ impl App {
             asked.account == account && asked.url == url && asked.state == LinkPreviewState::Loading
         }) {
             asked.state = match preview {
-                Some(preview) => LinkPreviewState::Ready(preview),
+                Some(preview) => LinkPreviewState::Ready(preview.clone()),
                 // Nothing usable: no card, and no asking again.
                 None => LinkPreviewState::Dismissed,
             };
@@ -8766,20 +8847,7 @@ impl App {
     fn tick(&mut self, ctx: &egui::Context) {
         let now = Instant::now();
         self.tick_call(ctx);
-        if self.window.composing
-            && let Some(last) = self.window.last_keystroke
-            && now.duration_since(last) > COMPOSING_TIMEOUT
-            && let Some(chat) = self.window.open_chat.clone()
-        {
-            self.stop_composing(&chat);
-        }
-        for typers in self.typing.values_mut() {
-            typers.retain(|(_, _, since)| now.duration_since(*since) < TYPING_TIMEOUT);
-        }
-        self.typing.retain(|_, typers| !typers.is_empty());
-        self.window.toasts.retain(|toast| {
-            toast.kind == ToastKind::Error || toast.created.elapsed() < INFO_TOAST_LIFETIME
-        });
+        self.in_every_window(|app| app.tick_window(ctx, now));
         if self.settings.check_for_updates
             && !self.backend.is_offline()
             && self
@@ -8808,6 +8876,24 @@ impl App {
                 account.save_settings(&self.files);
             }
         }
+    }
+
+    /// What runs out in the window in place and the account it shows.
+    fn tick_window(&mut self, ctx: &egui::Context, now: Instant) {
+        if self.window.composing
+            && let Some(last) = self.window.last_keystroke
+            && now.duration_since(last) > COMPOSING_TIMEOUT
+            && let Some(chat) = self.window.open_chat.clone()
+        {
+            self.stop_composing(&chat);
+        }
+        for typers in self.typing.values_mut() {
+            typers.retain(|(_, _, since)| now.duration_since(*since) < TYPING_TIMEOUT);
+        }
+        self.typing.retain(|_, typers| !typers.is_empty());
+        self.window.toasts.retain(|toast| {
+            toast.kind == ToastKind::Error || toast.created.elapsed() < INFO_TOAST_LIFETIME
+        });
         if let Some(wait) = self.typing_expiry(now) {
             ctx.request_repaint_after(wait);
         }
@@ -8927,14 +9013,10 @@ impl App {
     /// being read. Sent only when it changes, so it can run every frame and
     /// follow every way a chat opens, closes or disappears.
     fn sync_prefetch(&mut self) {
-        let active = self.active;
-        for (index, account) in self.accounts.iter_mut().enumerate() {
-            let wanted = (
-                account.settings.history_prefetch,
-                (index == active)
-                    .then(|| self.window.open_chat.clone())
-                    .flatten(),
-            );
+        for index in 0..self.accounts.len() {
+            let focused = self.chat_in_view(index);
+            let account = &mut self.accounts[index];
+            let wanted = (account.settings.history_prefetch, focused);
             if account.prefetch_sent.as_ref() != Some(&wanted) {
                 account.backend.send(Command::SetHistoryPrefetch {
                     on: wanted.0,
@@ -9180,15 +9262,20 @@ impl App {
     }
 
     fn apply_actions(&mut self, ctx: &egui::Context) {
-        let deferred = std::mem::take(&mut self.deferred_account_actions);
-        for (id, action) in deferred {
-            let Some(index) = self.accounts.iter().position(|account| account.id == id) else {
-                continue;
-            };
-            let previous = self.active;
-            self.active = index;
-            self.apply(action, ctx);
-            self.active = previous;
+        if !self.in_chat_window() {
+            let deferred = std::mem::take(&mut self.deferred_account_actions);
+            for (id, action) in deferred {
+                let Some(index) = self.accounts.iter().position(|account| account.id == id) else {
+                    continue;
+                };
+                let previous = self.active;
+                self.active = index;
+                self.windows.main_active = Some(previous);
+                self.apply(action, ctx);
+                self.windows.main_active = None;
+                self.active = previous;
+            }
+            self.windows.followed = None;
         }
         let mut actions = std::mem::take(&mut self.actions);
         while !actions.is_empty() {
@@ -9248,6 +9335,10 @@ impl App {
             }
             return;
         }
+        // Another window may be the one that shows it.
+        let Some(action) = self.routed(action) else {
+            return;
+        };
         let Some(action) = self.apply_call_action(action, ctx) else {
             return;
         };
@@ -9414,6 +9505,7 @@ impl App {
                     None => self.open_chat(id),
                 }
             }
+            Action::OpenChatWindow(chat) => self.open_chat_window(chat),
             // Applied by `apply_call_action` before anything else.
             Action::StartCall(_)
             | Action::CallWithoutProxy { .. }
@@ -9923,8 +10015,10 @@ impl App {
                 // The viewer owned the clip on screen, so leaving it releases
                 // the player: a clip that kept playing had its sound over the
                 // chat, and over the next picture opened from the strip.
-                self.video.stop();
-                self.video.set_expanded(false);
+                if self.owns_sound() {
+                    self.video.stop();
+                    self.video.set_expanded(false);
+                }
                 self.window.image_preview = None;
                 self.window.viewer_media.clear();
                 self.window.viewer_media_chat = None;
@@ -10001,6 +10095,7 @@ impl App {
                         && preview.message() == message
                         && preview.motion().is_some()
                     {
+                        // Its clip plays from this window's viewer.
                         self.video.stop();
                         let path = preview.path().map(std::path::Path::to_path_buf);
                         preview.show_item(path, message);
@@ -10016,7 +10111,7 @@ impl App {
                         .as_ref()
                         .is_some_and(|preview| preview.motion().is_some())
                 {
-                    self.video.stop();
+                    self.stop_own_video();
                 }
                 // An item whose file is not here yet is shown for what it is
                 // and offered for download. It is not shown as the picture
@@ -10058,7 +10153,7 @@ impl App {
                 // Stepping away from a clip that was playing stops it, so its
                 // sound does not carry over a photo.
                 if self.video.message() != Some(item.id.as_str()) || preview.motion().is_some() {
-                    self.video.stop();
+                    self.stop_own_video();
                 }
                 // As above: a missing file keeps its own state.
                 let path = item.path.clone();
@@ -10199,13 +10294,16 @@ impl App {
                 if !loaded && let Some(chat) = self.window.open_chat.clone() {
                     // A starred row can reply before its chat has paged to
                     // the message. The quote starts again once that page arrives.
-                    self.reply_when_loaded = Some((chat, id));
+                    self.window.reply_when_loaded = Some((chat, id));
                 } else {
-                    self.reply_when_loaded = None;
+                    self.window.reply_when_loaded = None;
                 }
             }
             Action::ReplyPrivately { chat, message } => {
-                if self.window.open_chat.as_deref() != Some(chat.as_str())
+                // The chat may be the one of the window it was pressed in.
+                let on_screen = self.window.open_chat.as_deref() == Some(chat.as_str())
+                    || self.has_own_window(&chat);
+                if !on_screen
                     || self
                         .chat(&chat)
                         .is_some_and(|source| source.locked && !self.locked_folder_open())
@@ -10237,17 +10335,17 @@ impl App {
                     },
                     ctx,
                 );
-                if self.window.open_chat.as_deref() == Some(recipient.as_str()) {
-                    self.window.reply_to = Some(crate::model::ReplyTarget {
+                self.in_window_of(&recipient, |app| {
+                    app.window.reply_to = Some(crate::model::ReplyTarget {
                         id: message,
                         chat: Some(chat),
                     });
-                    self.window.focus_composer = true;
-                }
+                    app.window.focus_composer = true;
+                });
             }
             Action::CancelReply => {
                 self.window.reply_to = None;
-                self.reply_when_loaded = None;
+                self.window.reply_when_loaded = None;
             }
             Action::DismissLinkPreview => {
                 if let Some(chat) = self.window.open_chat.clone()
@@ -10535,7 +10633,7 @@ impl App {
             Action::OpenCamera => {
                 if self.window.open_chat.is_none() {
                     self.toast_error("Open a chat first");
-                } else if self.camera.is_none() {
+                } else if self.window.camera.is_none() {
                     self.window.composer_tools_open = false;
                     self.window.picker = None;
                     // The composer would keep Enter from taking the photo.
@@ -10550,25 +10648,30 @@ impl App {
                     };
                     #[cfg(not(any(test, feature = "demo")))]
                     let camera = crate::camera::Viewfinder::open(ctx.clone());
-                    self.camera = Some(camera);
-                    self.camera_chat = self.camera_target();
+                    // One window at a time holds the camera.
+                    for other in self.other_windows_mut() {
+                        other.camera = None;
+                    }
+                    self.window.camera = Some(camera);
+                    self.window.camera_chat = self.camera_target();
                 }
             }
             Action::CloseCamera => {
-                self.camera = None;
+                self.window.camera = None;
                 self.refocus_composer(ctx);
             }
             Action::TakePhoto => {
                 // Converted at full size now, not with every frame shown.
                 let frame = self
+                    .window
                     .camera
                     .as_ref()
                     .and_then(crate::camera::Viewfinder::photo);
                 if let Some(frame) = frame
                     && self.window.open_chat.is_some()
-                    && self.camera_target() == self.camera_chat
+                    && self.camera_target() == self.window.camera_chat
                 {
-                    self.camera = None;
+                    self.window.camera = None;
                     let [width, height] = frame.resolution();
                     // Mirrored, as the viewfinder showed it. Camera frames
                     // are opaque, so premultiplied is straight.
@@ -10713,6 +10816,7 @@ impl App {
             Action::PlayVoice { message, path } => self.play_voice(message, path),
             Action::PlayVideo { message, path } => self.play_video(message, path),
             Action::PlayVideoWhenDownloaded(message) => {
+                self.take_sound();
                 self.voice_chat = None;
                 self.voice_wanted = None;
                 self.video_wanted = self.window.open_chat.clone().map(|chat| (chat, message));
@@ -10728,6 +10832,7 @@ impl App {
             } => {
                 // One sound at a time, and the clip the reader picked wins
                 // over one a run is still fetching.
+                self.take_sound();
                 self.video.stop();
                 self.hold_recording_playback();
                 self.voice_wanted = None;
@@ -10767,6 +10872,7 @@ impl App {
                     self.voice_clip_chat = None;
                     self.voice_wanted = None;
                     self.cancel_sticker_sound();
+                    self.pause_other_recordings();
                     self.window.picker = None;
                     self.window.composer_tools_open = false;
                     // An offline demo never opens the microphone.
@@ -10795,6 +10901,7 @@ impl App {
                 }
             }
             Action::ResumeRecording => {
+                self.pause_other_recordings();
                 if let Some(recorder) = self.window.recording.as_mut() {
                     if recorder.ended() {
                         // What is said now would be lost without a word; the
@@ -12562,7 +12669,11 @@ impl App {
                 }
             }
             // Route through the configured window-close behavior.
-            Action::CloseWindow => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+            Action::CloseWindow => {
+                if !self.close_this_window() {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                }
+            }
             Action::SwitchAccount(id) => self.switch_account(&id),
             Action::CycleAccount(step) => self.cycle_account(step, Instant::now()),
             Action::AddAccount => self.add_account(),
@@ -12979,7 +13090,7 @@ impl App {
     /// is in the open chat. The composer drops a quote whose message has not
     /// loaded, so waiting for it here keeps Reply working from the list.
     fn settle_pending_reply(&mut self) {
-        let Some((chat, id)) = self.reply_when_loaded.clone() else {
+        let Some((chat, id)) = self.window.reply_when_loaded.clone() else {
             return;
         };
         let loaded = self.window.open_chat.as_deref() == Some(chat.as_str())
@@ -12990,7 +13101,7 @@ impl App {
         if !loaded {
             return;
         }
-        self.reply_when_loaded = None;
+        self.window.reply_when_loaded = None;
         self.window.reply_to = Some(id.into());
         self.window.focus_composer = true;
     }
@@ -13050,12 +13161,17 @@ impl App {
     /// Tells the backend whether the person is looking at the app, so the
     /// phone keeps its notifications while they are not.
     fn report_presence(&mut self) {
-        let looking = self.window.window_focused
-            && !self.window_hidden
-            && !self.power.conditions().display_off;
-        let active = self.active;
+        let looking = !self.window_hidden && !self.power.conditions().display_off;
+        let seen = if looking {
+            self.accounts_in_view()
+        } else {
+            Vec::new()
+        };
+        if looking && !self.app_lock.is_locked() && self.focus_may_move(seen.is_empty()) {
+            return;
+        }
         for (index, account) in self.accounts.iter_mut().enumerate() {
-            let online = looking && index == active;
+            let online = seen.contains(&index);
             if account.reported_online != Some(online) {
                 account.reported_online = Some(online);
                 account.backend.send(Command::SetOnline(online));
@@ -13073,15 +13189,18 @@ impl App {
         self.tick_app_lock(ctx);
         // Nobody sees a viewfinder without a window, and its photo is for
         // the chat it was opened in: leaving either, however, ends the camera.
-        if self.window_hidden || self.camera_target() != self.camera_chat {
-            self.camera = None;
-        }
+        self.in_every_window(|app| {
+            if app.window_hidden || app.camera_target() != app.window.camera_chat {
+                app.window.camera = None;
+            }
+        });
         self.tick_login_item();
         // Nobody reads behind the lock screen: messages stay unread, the
         // phone keeps notifying, and notifications here say nothing.
         if self.app_lock.is_locked() {
             self.window.window_focused = false;
         }
+        self.drop_lost_focus(ctx, self.window_hidden || self.app_lock.is_locked());
         self.report_presence();
         self.handle_power();
         self.track_focus(ctx, Instant::now());
@@ -13104,6 +13223,13 @@ impl App {
         self.tick_audio(ctx);
         self.tick_video(ctx);
         self.apply_actions(ctx);
+        if self.window_hidden {
+            // Not drawn, the chats' windows still do what they were asked.
+            self.in_chat_windows(|app| app.apply_actions(ctx));
+            self.settle_chat_windows();
+            self.run_handed(ctx);
+        }
+        self.raise_shown_windows(ctx);
         let focused_now = !self.window_hidden
             && !self.app_lock.is_locked()
             && (self.window.window_focused
@@ -13116,7 +13242,7 @@ impl App {
         self.sync_chat_export_permission();
         self.sync_prefetch();
         self.hold_media();
-        self.follow_receipts();
+        self.in_every_window(Self::follow_receipts);
         self.sync_badge();
     }
 
@@ -13318,12 +13444,11 @@ impl App {
         }
         // Recording a voice message, or listening back to it, is using
         // ZapFast, keys or not. A paused take left alone is not.
-        if self
-            .window
-            .recording
-            .as_ref()
-            .is_some_and(|recorder| !recorder.is_paused() || recorder.is_playing_back())
-        {
+        let recording = self
+            .every_window()
+            .filter_map(|window| window.recording.as_ref())
+            .any(|recorder| !recorder.is_paused() || recorder.is_playing_back());
+        if recording {
             self.app_lock.note_input();
         }
         let left = self
@@ -13345,29 +13470,17 @@ impl App {
             return;
         }
         self.app_lock.lock();
-        // Nothing private stays readable in the tree behind the lock screen.
-        self.window.announcer.forget_private();
-        self.window.window_focused = false;
-        self.flush_open_draft();
-        self.window.recording = None;
+        self.in_every_window(Self::lock_window);
         for account in &mut self.accounts {
             for draft in account.attachment_drafts.values_mut() {
                 draft.recording = None;
             }
         }
-        self.camera = None;
         self.player.stop();
         self.video.stop();
         self.voice_chat = None;
         self.voice_wanted = None;
         self.video_wanted = None;
-        if let Some(preview) = &mut self.window.image_preview {
-            preview.clear_held_photo();
-            preview.clear_prefetch();
-        }
-        // A replied message is never found over the lock screen.
-        self.window.pending_follow = None;
-        self.window.dropping = false;
         self.notifications.clear_all();
         self.clear_chat_lock_entry();
         if self.window.dialog == Some(Dialog::UnlockLockedChats) {
@@ -13378,6 +13491,23 @@ impl App {
             self.search.clear();
             self.search_hits.clear();
         }
+    }
+
+    /// What the lock takes from the window in place.
+    fn lock_window(&mut self) {
+        // Nothing private stays readable in the tree behind the lock screen.
+        self.window.announcer.forget_private();
+        self.note_focus(false);
+        self.flush_open_draft();
+        self.window.recording = None;
+        self.window.camera = None;
+        if let Some(preview) = &mut self.window.image_preview {
+            preview.clear_held_photo();
+            preview.clear_prefetch();
+        }
+        // A replied message is never found over the lock screen.
+        self.window.pending_follow = None;
+        self.window.dropping = false;
         self.window
             .copy_rows
             .lock()
@@ -13390,6 +13520,17 @@ impl App {
     /// too, so each request lands in its account after the ones before it.
     fn replay_deferred(&mut self, request: crate::app_lock::Deferred, here: &AccountId) {
         use crate::app_lock::Deferred;
+        // One for a chat in its own window leaves the main one as it is.
+        let request = match request {
+            Deferred::Message(target)
+                if target.message.is_some()
+                    && self.showing(&target.account, &target.chat).is_some() =>
+            {
+                self.open_notified(target);
+                return;
+            }
+            other => other,
+        };
         let account = match &request {
             Deferred::Message(target) => target.account.clone(),
             Deferred::Chat(_) | Deferred::Invite(_) => here.clone(),
@@ -13544,7 +13685,7 @@ impl App {
             .as_ref()
             .is_some_and(|(_, _, since)| since.elapsed() < VOICE_FETCH_HOLD);
         self.settings.pause_other_media
-            && (self.window.recording.is_some()
+            && (self.every_window().any(|window| window.recording.is_some())
                 || self.call_live()
                 || self.player.is_playing()
                 || fetching_next
@@ -13567,43 +13708,29 @@ impl App {
         }
         self.window.message_receipts = None;
         self.window.receipts_watch = wanted.clone();
-        self.backend.send(Command::WatchReceipts(wanted));
+        // The worker follows one message, the last one asked for.
+        let watch = wanted.or_else(|| self.other_receipts_watch());
+        self.backend.send(Command::WatchReceipts(watch));
     }
 
     /// Polls audio state and schedules repaints while it changes.
     fn tick_audio(&mut self, ctx: &egui::Context) {
+        // The playback bar, the recording light and the waveform only show
+        // progress, so they step while a screen reader is attached.
+        let stepped = crate::motion::screen_reader_attached(ctx);
+        self.in_sound_window(|app| app.tick_player(stepped));
+        self.in_every_window(|app| app.tick_recording(stepped));
+    }
+
+    fn tick_player(&mut self, stepped: bool) {
         if let Err(error) = self.player.poll() {
             self.toast_error(error);
         }
         if let Some(finished) = self.player.take_finished() {
             self.continue_voice(&finished);
         }
-        if let Some(error) = self.window.recording.as_ref().and_then(Recorder::failure) {
-            self.window.recording = None;
-            self.recording_failed(&error);
-        }
-        if let Some(Err(error)) = self.window.recording.as_mut().map(Recorder::poll_playback) {
-            self.toast_error(error);
-        }
-        // The playback bar, the recording light and the waveform only show
-        // progress, so they step while a screen reader is attached.
-        let stepped = crate::motion::screen_reader_attached(ctx);
-        if let Some(recorder) = &self.window.recording {
-            recorder.set_stepped(stepped);
-        }
-        // A paused take sits still, unless it is playing back or its
-        // playback is still being prepared.
-        let recording_moves = self.window.recording.as_ref().is_some_and(|recorder| {
-            !recorder.is_paused()
-                || recorder.is_playing_back()
-                || recorder.so_far().is_none() && !recorder.ended()
-        });
-        if self.player.is_playing() || recording_moves {
-            self.waker.wake_after(if stepped {
-                crate::motion::STEP
-            } else {
-                Duration::from_millis(40)
-            });
+        if self.player.is_playing() {
+            self.wake_for_sound(stepped);
         }
         // Let the media hold lapse on time if the next clip never lands.
         if let Some((_, _, since)) = &self.voice_wanted {
@@ -13614,9 +13741,47 @@ impl App {
         }
     }
 
+    fn wake_for_sound(&self, stepped: bool) {
+        self.waker.wake_after(if stepped {
+            crate::motion::STEP
+        } else {
+            Duration::from_millis(40)
+        });
+    }
+
+    /// Follows the take being recorded in the window in place.
+    fn tick_recording(&mut self, stepped: bool) {
+        if let Some(error) = self.window.recording.as_ref().and_then(Recorder::failure) {
+            self.window.recording = None;
+            self.recording_failed(&error);
+        }
+        if let Some(Err(error)) = self.window.recording.as_mut().map(Recorder::poll_playback) {
+            self.toast_error(error);
+        }
+        if let Some(recorder) = &self.window.recording {
+            recorder.set_stepped(stepped);
+        }
+        // A paused take sits still, unless it is playing back or its
+        // playback is still being prepared.
+        let recording_moves = self.window.recording.as_ref().is_some_and(|recorder| {
+            !recorder.is_paused()
+                || recorder.is_playing_back()
+                || recorder.so_far().is_none() && !recorder.ended()
+        });
+        if recording_moves {
+            self.wake_for_sound(stepped);
+        }
+    }
+
     /// Shows the playing video's frames, stops it once its chat is left, and
     /// hands a video it cannot decode to the system player.
     fn tick_video(&mut self, ctx: &egui::Context) {
+        self.in_sound_window(Self::stop_left_video);
+        self.in_every_window(Self::close_left_viewer);
+        self.in_sound_window(|app| app.show_video(ctx));
+    }
+
+    fn stop_left_video(&mut self) {
         // A status's video plays while the viewer shows its post; leaving the
         // post, the viewer or the page stops it.
         if let Some(id) = self.video_status.clone()
@@ -13627,16 +13792,22 @@ impl App {
                 self.video.stop();
             }
         }
-        let status_video =
-            self.video_status.is_some() && self.video.message() == self.video_status.as_deref();
         if self.video.message().is_some()
-            && !status_video
+            && !self.plays_status()
             && self.video_chat != self.window.open_chat
         {
             self.video.stop();
         }
-        // The viewer shows the open chat's media, and leaves with it. A
-        // profile picture belongs to no chat and stays until closed (#1299).
+    }
+
+    /// Whether the video in the player is a status's.
+    fn plays_status(&self) -> bool {
+        self.video_status.is_some() && self.video.message() == self.video_status.as_deref()
+    }
+
+    /// The viewer shows the open chat's media, and leaves with it. A
+    /// profile picture belongs to no chat and stays until closed (#1299).
+    fn close_left_viewer(&mut self) {
         if self.window.image_preview.as_ref().is_some_and(|preview| {
             !preview.stands_alone() && self.window.open_chat.as_deref() != Some(preview.chat())
         }) {
@@ -13645,11 +13816,14 @@ impl App {
             self.window.viewer_media_chat = None;
             self.window.viewer_media_state.clear();
         }
+    }
+
+    fn show_video(&mut self, ctx: &egui::Context) {
         // Larger frames while the viewer or a status card shows the clip,
         // the bubble's size otherwise. Only a clip on the viewer plays while
         // it is open.
-        self.video
-            .set_expanded(self.window.image_preview.is_some() || status_video);
+        let expanded = self.window.image_preview.is_some() || self.plays_status();
+        self.video.set_expanded(expanded);
         if let Some(crate::video::Notice::Unsupported(path)) = self.video.poll(ctx) {
             self.toast(crate::i18n::gettext(
                 self.locale,
@@ -13664,6 +13838,7 @@ impl App {
     fn play_video(&mut self, message: String, path: PathBuf) {
         // A status's video plays in the Updates viewer, which no chat owns.
         if self.showing_status(&message) {
+            self.take_sound();
             self.player.stop();
             self.hold_recording_playback();
             self.voice_chat = None;
@@ -13683,6 +13858,7 @@ impl App {
             return;
         };
         // One sound at a time; a video also ends a run of voice messages.
+        self.take_sound();
         self.player.stop();
         self.hold_recording_playback();
         self.voice_chat = None;
@@ -13709,7 +13885,7 @@ impl App {
         // The viewer takes the screen: a clip playing in the chat behind it
         // would keep its sound over whatever opens here.
         if self.video.message() != Some(preview.message()) {
-            self.video.stop();
+            self.stop_own_video();
         }
         self.window.viewer_media.clear();
         self.window.viewer_media_state.clear();
@@ -13803,6 +13979,7 @@ impl App {
         {
             return;
         }
+        self.take_sound();
         self.video.stop();
         self.hold_recording_playback();
         self.voice_wanted = None;
@@ -13887,6 +14064,10 @@ impl App {
     /// The clip in the player and its chat, while that chat is not the one
     /// on screen, whose bubble has the controls.
     pub fn voice_elsewhere(&self) -> Option<(ChatId, String)> {
+        // One that plays in another window has its controls there.
+        if !self.owns_sound() {
+            return None;
+        }
         let message = self.player.current()?;
         let chat = self.voice_clip_chat.as_ref()?;
         let on_screen =
@@ -14321,15 +14502,48 @@ impl App {
             if let Err(error) = self.player.hold() {
                 self.toast_error(error);
             }
+            self.pause_other_recordings();
         }
     }
 
     /// Pauses playback of a paused take, which plays from the recorder's own
     /// player: one sound at a time, and only in the chat it is for.
     fn hold_recording_playback(&mut self) {
-        if let Some(recorder) = self.window.recording.as_mut() {
-            recorder.hold_playback();
+        for window in self.every_window_mut() {
+            if let Some(recorder) = window.recording.as_mut() {
+                recorder.hold_playback();
+            }
         }
+    }
+
+    /// Pauses the takes of the other windows, and what they play back: one
+    /// window at a time uses the microphone.
+    fn pause_other_recordings(&mut self) {
+        for window in self.other_windows_mut() {
+            if let Some(recorder) = window.recording.as_mut() {
+                recorder.hold_playback();
+                recorder.pause();
+            }
+        }
+    }
+
+    /// Stops the video if it plays in the window in place.
+    fn stop_own_video(&mut self) {
+        if self.owns_sound() {
+            self.video.stop();
+        }
+    }
+
+    /// Ends whatever plays, and what is still to play once it is here.
+    pub(crate) fn stop_sound(&mut self) {
+        self.player.stop();
+        self.video.stop();
+        self.voice_chat = None;
+        self.voice_clip_chat = None;
+        self.voice_wanted = None;
+        self.video_chat = None;
+        self.video_wanted = None;
+        self.video_status = None;
     }
 
     fn recording_failed(&mut self, error: &str) {
@@ -14359,6 +14573,28 @@ impl App {
         if std::mem::take(&mut self.wants_focus) {
             ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Focus);
         }
+        self.apply_theme(ctx);
+        let frame = self.begin_window(ui);
+        self.refresh_all_unread();
+        crate::ui::show(self, ui);
+        self.settle_spring_load();
+        self.apply_actions(ctx);
+        self.end_window(ctx, frame);
+        // The old colours, if a change is being revealed, go over everything.
+        self.theme_transition.paint(ctx);
+        self.show_chat_windows(ctx);
+        // Release the image caches of everything that scrolled away, and the
+        // frames of animations that stopped. After every window: they share
+        // the caches.
+        crate::image_cache::sweep(ctx);
+        crate::animation::sweep(ctx);
+    }
+
+    /// The start of a frame of the window in place, before its view: who is
+    /// looking, and what the frame's input means for it.
+    fn begin_window(&mut self, ui: &mut egui::Ui) -> WindowFrame {
+        let ctx = ui.ctx().clone();
+        let ctx = &ctx;
         self.settle_pending_reply();
         self.window
             .copy_rows
@@ -14370,12 +14606,11 @@ impl App {
             .selection_view
             .lock()
             .unwrap_or_else(|p| p.into_inner()) = None;
-        self.apply_theme(ctx);
         let user_input = ctx.input(|input| input.events.iter().any(is_user_input));
         if user_input {
             self.app_lock.note_input();
         }
-        let _cursor_style = crate::motion::idle_text_cursor(ui, user_input);
+        let cursor_style = crate::motion::idle_text_cursor(ui, user_input);
         let locked = self.app_lock.is_locked();
         // Behind the lock screen nobody is reading; unlocking counts as
         // coming back to the window.
@@ -14408,7 +14643,7 @@ impl App {
         {
             self.refocus_composer(ctx);
         }
-        self.window.window_focused = focused;
+        self.note_focus(focused);
         self.report_presence();
         if locked {
             // Files dropped or pasted on the lock screen go nowhere.
@@ -14433,7 +14668,7 @@ impl App {
             }
             self.paste_shift_insert(ctx);
             // The camera covers the window: nothing is staged behind it.
-            if self.camera.is_none() {
+            if self.window.camera.is_none() {
                 self.take_drops_and_pastes(ctx);
             } else {
                 self.window.dropping = false;
@@ -14442,26 +14677,28 @@ impl App {
                 ctx.input(|input| self.window.paste_keys.read(input));
             }
         }
-        self.refresh_all_unread();
-        crate::ui::show(self, ui);
-        self.settle_spring_load();
-        self.apply_actions(ctx);
-        if let Some(reopened) = first_touch {
-            self.launch_touched(&reopened);
+        WindowFrame {
+            locked,
+            first_touch,
+            _cursor_style: cursor_style,
+        }
+    }
+
+    /// The end of a frame of the window in place, after its view and its
+    /// actions.
+    fn end_window(&mut self, ctx: &egui::Context, frame: WindowFrame) {
+        if let Some(reopened) = &frame.first_touch {
+            self.launch_touched(reopened);
         }
         // After the view and its actions, so a change this frame starts the
         // pause from now. Nobody types behind the lock screen.
-        if !locked && let Some(wait) = self.watch_link_preview(ctx.input(|input| input.time)) {
+        if !frame.locked && let Some(wait) = self.watch_link_preview(ctx.input(|input| input.time))
+        {
             ctx.request_repaint_after(wait);
         }
         crate::ui::overlay::settle(self, ctx);
-        // The old colours, if a change is being revealed, go over everything.
-        self.theme_transition.paint(ctx);
-        // Release the image caches of everything that scrolled away, and the
-        // frames of animations that stopped.
+        // Release the frames of the picker's animations that stopped.
         crate::animation::sweep_scope(ctx, crate::ui::picker::gif_animations(ctx));
-        crate::image_cache::sweep(ctx);
-        crate::animation::sweep(ctx);
         // Only fading info toasts animate. Errors wait for the reader.
         if self
             .window
@@ -15081,9 +15318,11 @@ impl App {
         self.call_tones.set(None);
         self.keep_awake.set(None);
         self.save_state();
-        self.flush_open_draft();
-        self.window.recording = None;
-        self.camera = None;
+        self.in_every_window(|app| {
+            app.flush_open_draft();
+            app.window.recording = None;
+            app.window.camera = None;
+        });
         // A background resume would die with the process.
         if self.media_hold.take().is_some() {
             crate::media_pause::settle(Duration::from_secs(2));
@@ -15855,6 +16094,7 @@ fn notification_eligible(chat: &Chat, now: i64, message_at: i64, for_us: bool) -
 
 mod calls;
 mod window;
+mod windows;
 pub use calls::CallPerson;
 pub use window::Window;
 
@@ -22598,10 +22838,10 @@ mod tests {
 
             match blocker {
                 "camera" => {
-                    app.camera = Some(crate::camera::Viewfinder::showing(
+                    app.window.camera = Some(crate::camera::Viewfinder::showing(
                         egui::ColorImage::filled([2, 2], egui::Color32::BLACK),
                     ));
-                    app.camera_chat = app.camera_target();
+                    app.window.camera_chat = app.camera_target();
                 }
                 _ => app.app_lock.lock(),
             }
@@ -22615,7 +22855,7 @@ mod tests {
                 Vec::new()
             };
             frame(&mut app, blocked);
-            app.camera = None;
+            app.window.camera = None;
             app.app_lock.release();
 
             if !released {
@@ -30759,13 +30999,13 @@ mod tests {
             .push(Chat::new(chat.into(), "Camera fixture".into()));
         app.window.open_chat = Some(chat.into());
         // Red on the left of the camera's frame, blue on the right.
-        app.camera_chat = app.camera_target();
-        app.camera = Some(crate::camera::Viewfinder::showing(egui::ColorImage::new(
+        app.window.camera_chat = app.camera_target();
+        app.window.camera = Some(crate::camera::Viewfinder::showing(egui::ColorImage::new(
             [2, 1],
             vec![egui::Color32::RED, egui::Color32::BLUE],
         )));
         app.apply(Action::TakePhoto, &ctx);
-        assert!(app.camera.is_none(), "the camera closes");
+        assert!(app.window.camera.is_none(), "the camera closes");
         assert_eq!(app.window.pending.len(), 1);
         assert!(matches!(
             &app.window.pending[0].item,
@@ -30789,12 +31029,12 @@ mod tests {
         app.chats
             .push(Chat::new(second.into(), "Other fixture".into()));
         app.window.open_chat = Some(first.into());
-        app.camera_chat = app.camera_target();
-        app.camera = Some(crate::camera::Viewfinder::showing(
+        app.window.camera_chat = app.camera_target();
+        app.window.camera = Some(crate::camera::Viewfinder::showing(
             egui::ColorImage::filled([4, 2], egui::Color32::RED),
         ));
         app.apply(Action::OpenChat(second.into()), &ctx);
-        assert!(app.camera.is_none());
+        assert!(app.window.camera.is_none());
         app.apply(Action::TakePhoto, &ctx);
         assert!(app.window.pending.is_empty());
     }
@@ -30809,15 +31049,15 @@ mod tests {
         app.chats
             .push(Chat::new(chat.into(), "Camera fixture".into()));
         app.window.open_chat = Some(chat.into());
-        app.camera_chat = app.camera_target();
-        app.camera = Some(crate::camera::Viewfinder::showing(
+        app.window.camera_chat = app.camera_target();
+        app.window.camera = Some(crate::camera::Viewfinder::showing(
             egui::ColorImage::filled([4, 2], egui::Color32::RED),
         ));
         app.apply(Action::CloseChat, &ctx);
         app.apply(Action::TakePhoto, &ctx);
         assert!(app.window.pending.is_empty());
         app.background_frame(&ctx);
-        assert!(app.camera.is_none());
+        assert!(app.window.camera.is_none());
     }
 
     /// Closing the camera stages nothing.
@@ -30829,12 +31069,12 @@ mod tests {
         app.chats
             .push(Chat::new(chat.into(), "Camera fixture".into()));
         app.window.open_chat = Some(chat.into());
-        app.camera_chat = app.camera_target();
-        app.camera = Some(crate::camera::Viewfinder::showing(
+        app.window.camera_chat = app.camera_target();
+        app.window.camera = Some(crate::camera::Viewfinder::showing(
             egui::ColorImage::filled([4, 2], egui::Color32::RED),
         ));
         app.apply(Action::CloseCamera, &ctx);
-        assert!(app.camera.is_none());
+        assert!(app.window.camera.is_none());
         assert!(app.window.pending.is_empty());
         assert!(app.window.picture_edit.is_none());
     }
@@ -31031,13 +31271,13 @@ mod tests {
                 ..Default::default()
             },
         );
-        app.reply_when_loaded = Some((chat.into(), "gone".into()));
+        app.window.reply_when_loaded = Some((chat.into(), "gone".into()));
         app.apply(Action::Reply("here".into()), &egui::Context::default());
         assert_eq!(app.window.reply_to.as_deref(), Some("here"));
-        assert!(app.reply_when_loaded.is_none());
+        assert!(app.window.reply_when_loaded.is_none());
         app.apply(Action::CancelReply, &egui::Context::default());
         assert!(app.window.reply_to.is_none());
-        assert!(app.reply_when_loaded.is_none());
+        assert!(app.window.reply_when_loaded.is_none());
     }
 
     #[test]
@@ -31656,7 +31896,9 @@ mod tests {
             }
         };
         // The answer to the query already replaced arrives too late.
-        events.send(hits(replaced, "eng", None, None, &["old"])).unwrap();
+        events
+            .send(hits(replaced, "eng", None, None, &["old"]))
+            .unwrap();
         app.handle_events();
         assert!(app.window.chat_search_hits.is_empty());
         assert!(app.window.chat_search_pending);

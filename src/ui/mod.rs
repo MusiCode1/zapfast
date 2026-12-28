@@ -67,31 +67,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     }
     keys::handle(app, ctx);
     history_buttons(app, ctx);
-    let main_navigation = app.is_linked()
-        && app.chat_view()
-        && app.window.dialog.is_none()
-        && !app.show_update
-        && app.window.picker.is_none()
-        && app.window.reaction_target.is_none()
-        && app.window.recording.is_none()
-        && app.window.image_preview.is_none()
-        && app.window.picture_edit.is_none()
-        && app.camera.is_none()
-        && app.window.sticker_view.is_none()
-        && !app.emoji_suggestions_open()
-        && app.window.mention_start.is_none()
-        // Selection keeps egui's order so Tab can reach message checkboxes.
-        && app.window.selection.is_none()
-        // The day filter keeps egui's own order among its days.
-        && !app.window.chat_search_calendar
-        // The call screen covers the chats.
-        && (app.call.is_none() || app.call_surface_hidden)
-        // A name typed in the info panel keeps Tab between its fields.
-        && !(app.info_visible()
-            && (app.window.contact_edit.is_some()
-                || app.window.group_name_edit.is_some()
-                || app.window.group_description_edit.is_some()))
-        && !egui::Popup::is_any_open(ctx);
+    let main_navigation = main_navigation(app, ctx);
     focus::begin(ctx, main_navigation);
     // The open chat's composer records its rect again below, if there is one.
     ctx.data_mut(|data| data.remove::<egui::Rect>(composer_rect_id()));
@@ -148,6 +124,85 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     focus_ring(app, ctx);
     announce(app, ctx);
     window_chrome(app, ui);
+}
+
+/// The window of one chat: the open chat with its panels and overlays, under
+/// the desktop's own title bar. The lists, the pages and the calls are in the
+/// main window.
+pub fn show_chat_window(app: &mut App, ui: &mut egui::Ui) {
+    let ctx = ui.ctx().clone();
+    let ctx = &ctx;
+    // Only the main window is made to be seen through.
+    ui.painter()
+        .rect_filled(ui.max_rect(), 0.0, app.palette.window.to_opaque());
+    mirror::set_rtl(ctx, app.locale.rtl());
+    track_keyboard_focus(ctx);
+    info::release_thumbnails(app, ctx);
+    picker::release_gif_animations(app, ctx);
+    app.window.messages_focused = false;
+    if app.app_lock.is_locked() {
+        lock::show(app, ui);
+        focus_ring(app, ctx);
+        announce(app, ctx);
+        return;
+    }
+    keys::handle(app, ctx);
+    let main_navigation = main_navigation(app, ctx);
+    focus::begin(ctx, main_navigation);
+    ctx.data_mut(|data| data.remove::<egui::Rect>(composer_rect_id()));
+    let search_overlay = pane::show(app, ui);
+    let info_overlay = info::show(app, ui);
+    egui::CentralPanel::default()
+        .frame(central_frame(app))
+        .show(ui, |ui| conversation::show(app, ui));
+    if let Some(region) = search_overlay {
+        pane::show_overlay(app, ctx, region);
+    }
+    if let Some(region) = info_overlay {
+        info::show_overlay(app, ctx, region);
+    }
+    focus::finish(ctx, main_navigation);
+    picker::show(app, ctx);
+    dialogs::show(app, ctx);
+    image_preview::show(app, ctx);
+    image_preview::show_sticker(app, ctx);
+    image_editor::show(app, ctx);
+    viewfinder::show(app, ctx);
+    overlay::finish(ctx);
+    drop_target(app, ctx);
+    toasts(app, ctx);
+    focus_ring(app, ctx);
+    announce(app, ctx);
+}
+
+/// Whether Tab goes through the window's own places, with nothing over them
+/// or open in them that keeps egui's order.
+fn main_navigation(app: &App, ctx: &egui::Context) -> bool {
+    app.is_linked()
+        && app.chat_view()
+        && app.window.dialog.is_none()
+        && !app.show_update
+        && app.window.picker.is_none()
+        && app.window.reaction_target.is_none()
+        && app.window.recording.is_none()
+        && app.window.image_preview.is_none()
+        && app.window.picture_edit.is_none()
+        && app.window.camera.is_none()
+        && app.window.sticker_view.is_none()
+        && !app.emoji_suggestions_open()
+        && app.window.mention_start.is_none()
+        // Selection keeps egui's order so Tab can reach message checkboxes.
+        && app.window.selection.is_none()
+        // The day filter keeps egui's own order among its days.
+        && !app.window.chat_search_calendar
+        // The call screen covers the chats.
+        && (app.call.is_none() || app.call_surface_hidden)
+        // A name typed in the info panel keeps Tab between its fields.
+        && !(app.info_visible()
+            && (app.window.contact_edit.is_some()
+                || app.window.group_name_edit.is_some()
+                || app.window.group_description_edit.is_some()))
+        && !egui::Popup::is_any_open(ctx)
 }
 
 /// Whether a narrow window shows the list pane: the chat list with no chat
@@ -424,7 +479,7 @@ fn central_frame(app: &App) -> Frame {
 fn history_buttons(app: &mut App, ctx: &egui::Context) {
     if app.window.image_preview.is_some()
         || app.window.picture_edit.is_some()
-        || app.camera.is_some()
+        || app.window.camera.is_some()
         || app.window.sticker_view.is_some()
         // The call screen covers the chats.
         || (app.call.is_some() && !app.call_surface_hidden)
@@ -1304,12 +1359,12 @@ mod idle_tests {
         ));
         inert(&mut app, "the cropper");
         app.window.picture_edit = None;
-        app.camera = Some(crate::camera::Viewfinder::showing(egui::ColorImage::new(
+        app.window.camera = Some(crate::camera::Viewfinder::showing(egui::ColorImage::new(
             [1, 1],
             vec![egui::Color32::RED],
         )));
         inert(&mut app, "the camera");
-        app.camera = None;
+        app.window.camera = None;
         app.window.sticker_view = Some(crate::image_preview::StickerPreview::new("x.webp".into()));
         inert(&mut app, "a sticker");
         app.window.sticker_view = None;

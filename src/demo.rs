@@ -4658,8 +4658,8 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
             "camera" | "camera-failed" => {
                 app.window.open_chat = Some(SAMPLES[0].id.to_owned());
                 // A stock picture stands in for the camera, as in calls.
-                app.camera_chat = app.camera_target();
-                app.camera = Some(if part == "camera" {
+                app.window.camera_chat = app.camera_target();
+                app.window.camera = Some(if part == "camera" {
                     crate::camera::Viewfinder::showing(camera_frame())
                 } else {
                     crate::camera::Viewfinder::failed("no camera is connected")
@@ -27456,11 +27456,11 @@ mod tests {
             render(&mut app, &ctx);
             app.actions.push(crate::model::Action::OpenCamera);
             render(&mut app, &ctx);
-            assert!(app.camera.is_some(), "the camera opens");
+            assert!(app.window.camera.is_some(), "the camera opens");
             render(&mut app, &ctx);
             frame_with(&mut app, &ctx, vec![key(pressed, egui::Modifiers::NONE)]);
             render(&mut app, &ctx);
-            assert!(app.camera.is_none(), "{pressed:?} closes the camera");
+            assert!(app.window.camera.is_none(), "{pressed:?} closes the camera");
             assert_eq!(app.window.pending.len(), usize::from(staged));
             assert_eq!(app.window.picture_edit.is_some(), staged);
         }
@@ -27473,8 +27473,8 @@ mod tests {
         let mut app = app();
         let ctx = egui::Context::default();
         app.attach(&ctx);
-        app.camera_chat = app.camera_target();
-        app.camera = Some(crate::camera::Viewfinder::showing(
+        app.window.camera_chat = app.camera_target();
+        app.window.camera = Some(crate::camera::Viewfinder::showing(
             egui::ColorImage::filled([4, 2], egui::Color32::RED),
         ));
         render(&mut app, &ctx);
@@ -27496,7 +27496,7 @@ mod tests {
             &ctx,
             vec![egui::Event::ModifiersChanged(egui::Modifiers::COMMAND), v],
         );
-        assert!(app.camera.is_some(), "the camera stays open");
+        assert!(app.window.camera.is_some(), "the camera stays open");
         assert!(
             app.window.pending.is_empty(),
             "nothing staged behind the camera"
@@ -31684,8 +31684,8 @@ mod tests {
                 assert_eq!(app.window.dialog, None);
             } else if row == 1.0 {
                 assert_eq!(picked, None);
-                assert!(app.camera.is_some(), "Take photo opens the camera");
-                assert_eq!(app.camera_chat, Some((app.account().id.clone(), chat)));
+                assert!(app.window.camera.is_some(), "Take photo opens the camera");
+                assert_eq!(app.window.camera_chat, Some((app.account().id.clone(), chat)));
             } else if row == 2.0 {
                 assert_eq!(picked, Some(true), "documents open the file picker");
                 assert_eq!(app.window.dialog, None);

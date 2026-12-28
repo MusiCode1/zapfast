@@ -120,7 +120,7 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
     if ctx.input_mut(take_quit) {
         app.actions.push(Action::Quit);
     }
-    if app.camera.is_some() {
+    if app.window.camera.is_some() {
         camera_keys(app, ctx);
         return;
     }
@@ -576,6 +576,12 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
     } else {
         None
     };
+    // A chat's own window has no list to step through.
+    let (step, number) = if app.in_chat_window() {
+        (0, None)
+    } else {
+        (step, number)
+    };
     if step != 0 || number.is_some() {
         // Switching chats from the keyboard is keyboard navigation, as Tab
         // is: a chat without a message field then hands its focus to the
@@ -584,13 +590,22 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
         let every = app.show_all_unread && app.window.page == Page::Chats;
         if every {
             // The rows of every account's unread chats, each in its account.
-            actions.extend(all_unread_step(&app.all_unread, step, number));
+            let mut rows = app.all_unread.clone();
+            if number.is_none() {
+                rows.retain(|row| !app.shown_apart(&row.account, &row.chat));
+            }
+            actions.extend(all_unread_step(&rows, step, number));
         }
-        let visible = if every {
+        let mut visible = if every {
             Vec::new()
         } else {
             app.visible_chats()
         };
+        // Stepping skips the chats in windows of their own, which would only
+        // come forward.
+        if number.is_none() {
+            visible.retain(|chat| !app.has_own_window(&chat.id));
+        }
         if !visible.is_empty() {
             let current = app
                 .window

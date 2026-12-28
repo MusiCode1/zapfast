@@ -717,7 +717,7 @@ fn native_options(
         // into narrow Aero Snap and LG Screen Split zones (a 2560 px ultrawide
         // split four ways is about 640 px wide, which a 720 px minimum blocks).
         .with_min_inner_size([400.0, 300.0])
-        .with_icon(app_icon())
+        .with_icon(zapfast::util::window_icon())
         // macOS uses a full-size content view under the traffic lights.
         .with_fullsize_content_view(true)
         // Transparent where the Messages theme can show the desktop through
@@ -1049,24 +1049,6 @@ fn restore_focus(frame: &eframe::Frame) {
         && let RawWindowHandle::Win32(handle) = handle.as_raw()
     {
         windows_input::restore_focus(handle.hwnd.get());
-    }
-}
-
-fn app_icon() -> egui::IconData {
-    #[cfg(target_os = "macos")]
-    {
-        // Fastframe sets an unbundled process's Dock icon once. A viewport
-        // icon would overwrite the packaged bundle's image on every reopen.
-        egui::IconData::default()
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        const SIZE: usize = 128;
-        egui::IconData {
-            rgba: zapfast::util::app_icon_rgba(SIZE),
-            width: SIZE as u32,
-            height: SIZE as u32,
-        }
     }
 }
 

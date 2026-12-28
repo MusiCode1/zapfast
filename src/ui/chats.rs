@@ -2287,7 +2287,7 @@ fn row_ltr(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> egui::Response {
         full_preview_tooltip(app, ui, &chat.id, area, &prefix, &full);
     }
     if response.clicked() {
-        app.actions.push(Action::OpenChat(chat.id.clone()));
+        open_clicked(app, ui, &chat.id);
     }
     // fastframe's menu measures its rows in the reader's language, so it is
     // as wide as its longest label there (#1162).
@@ -2876,9 +2876,20 @@ fn compact_row_ltr(app: &mut App, ui: &mut egui::Ui, chat: &Chat, reveal: bool) 
         .on_hover_cursor(egui::CursorIcon::PointingHand)
         .bidi_hover_text(title);
     if response.clicked() {
-        app.actions.push(Action::OpenChat(chat.id.clone()));
+        open_clicked(app, ui, &chat.id);
     }
     response
+}
+
+/// Opens a chat clicked in the list: with Ctrl held, or Command on a Mac, in
+/// a window of its own.
+fn open_clicked(app: &mut App, ui: &egui::Ui, chat: &str) {
+    let apart = ui.input(|input| input.modifiers.command) && app.can_have_window(chat);
+    app.actions.push(if apart {
+        Action::OpenChatWindow(chat.to_owned())
+    } else {
+        Action::OpenChat(chat.to_owned())
+    });
 }
 
 /// Centre of the unread badge on a collapsed avatar. A "99+" badge, the
@@ -2889,6 +2900,15 @@ fn compact_badge_center(avatar: Rect) -> egui::Pos2 {
 
 fn context_menu(app: &mut App, ui: &mut fastframe_ui::MenuUi<'_>, chat: &Chat) {
     let locale = app.locale;
+    if app.can_have_window(&chat.id)
+        && super::menu::item(
+            ui,
+            Some(Icon::ExternalLink),
+            &crate::i18n::gettext(locale, "Open in new window"),
+        )
+    {
+        app.actions.push(Action::OpenChatWindow(chat.id.clone()));
+    }
     if chat.looks_unread()
         && super::menu::item(
             ui,

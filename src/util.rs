@@ -1057,6 +1057,21 @@ const MARK: &[u8] = include_bytes!("../packaging/icons/zapfast.svg");
 const SMALL_MARK: &[u8] = include_bytes!("../packaging/icons/zapfast-small.svg");
 const SMALL_BELOW: usize = 40;
 
+/// The icon every window carries.
+pub fn window_icon() -> egui::IconData {
+    // Fastframe sets an unbundled process's Dock icon once. A window's icon
+    // would overwrite the packaged bundle's image on every reopen.
+    if cfg!(target_os = "macos") {
+        return egui::IconData::default();
+    }
+    const SIZE: usize = 128;
+    egui::IconData {
+        rgba: app_icon_rgba(SIZE),
+        width: SIZE as u32,
+        height: SIZE as u32,
+    }
+}
+
 /// Rasterizes the logo to straight-alpha RGBA.
 pub fn app_icon_rgba(size: usize) -> Vec<u8> {
     let mark = if size < SMALL_BELOW { SMALL_MARK } else { MARK };

@@ -1463,8 +1463,17 @@ pub fn readable_on(background: Color32, color: Color32, toward: Color32, target:
     }
 }
 
+/// Whether the window being drawn keeps the desktop's own title bar whatever
+/// the settings say: every chat's own window does.
+fn system_frame(ctx: &egui::Context) -> bool {
+    ctx.viewport_id() != egui::ViewportId::ROOT
+}
+
 /// Native macOS layout, also selectable in offline layout previews.
 pub fn macos_chrome(ctx: &egui::Context) -> bool {
+    if system_frame(ctx) {
+        return false;
+    }
     #[cfg(any(test, feature = "demo"))]
     if ctx.data(|data| {
         data.get_temp::<bool>(egui::Id::unique("macos-preview"))
@@ -1472,7 +1481,6 @@ pub fn macos_chrome(ctx: &egui::Context) -> bool {
     }) {
         return true;
     }
-    let _ = ctx;
     cfg!(target_os = "macos")
 }
 
@@ -1485,7 +1493,9 @@ pub fn preview_macos(ctx: &egui::Context) {
 /// edge: the traffic lights on macOS, which do not scale with UI zoom, or the
 /// caption buttons ZapFast draws where the desktop puts them on the left.
 pub fn traffic_light_inset(ctx: &egui::Context) -> f32 {
-    if cfg!(target_os = "macos") {
+    if system_frame(ctx) {
+        0.0
+    } else if cfg!(target_os = "macos") {
         fastframe_titlebar::footprint(ctx, TOP_BAR_HEIGHT).left
     } else if macos_chrome(ctx) && !ctx.input(|input| input.viewport().fullscreen.unwrap_or(false))
     {
@@ -1500,6 +1510,9 @@ pub fn traffic_light_inset(ctx: &egui::Context) -> f32 {
 /// Linux when Settings > Appearance > Custom title bar is on
 /// (fastframe-titlebar), or in a layout test's preview of it.
 pub fn drawn_titlebar(ctx: &egui::Context) -> bool {
+    if system_frame(ctx) {
+        return false;
+    }
     #[cfg(any(test, feature = "demo"))]
     if ctx.data(|data| {
         data.get_temp::<fastframe_titlebar::Footprint>(titlebar_preview_id())
@@ -1507,7 +1520,6 @@ pub fn drawn_titlebar(ctx: &egui::Context) -> bool {
     }) {
         return true;
     }
-    let _ = ctx;
     fastframe_titlebar::enabled()
 }
 
@@ -1525,6 +1537,9 @@ pub fn chrome_in_headers(ctx: &egui::Context) -> bool {
 /// the chat list moves to the right, so the open chat or page reaches the
 /// lights' corner and makes room for them as for caption buttons.
 pub fn caption_footprint(ctx: &egui::Context) -> fastframe_titlebar::Footprint {
+    if system_frame(ctx) {
+        return fastframe_titlebar::Footprint::default();
+    }
     #[cfg(any(test, feature = "demo"))]
     if let Some(preview) =
         ctx.data(|data| data.get_temp::<fastframe_titlebar::Footprint>(titlebar_preview_id()))

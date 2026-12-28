@@ -151,10 +151,6 @@ pub struct Account {
     pub pins: HashMap<ChatId, HashSet<String>>,
     /// Active pins of each chat, for the line under its header.
     pub chat_pins: HashMap<ChatId, Vec<crate::archive::Pinned>>,
-    /// A starred row asked to reply: the quote starts once the message it
-    /// points at is loaded, because the composer drops a quote whose message
-    /// has not arrived yet.
-    pub reply_when_loaded: Option<(ChatId, String)>,
     pub account_privacy: crate::privacy::Snapshot,
     pub blocklist: crate::blocking::Blocklist,
     pub interactive_sending: HashSet<(ChatId, String)>,
@@ -340,7 +336,6 @@ impl Account {
             stars: HashMap::new(),
             pins: HashMap::new(),
             chat_pins: HashMap::new(),
-            reply_when_loaded: None,
             account_privacy: crate::privacy::Snapshot::default(),
             blocklist: Default::default(),
             interactive_sending: HashSet::new(),

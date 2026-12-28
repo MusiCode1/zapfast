@@ -51,7 +51,12 @@ pub(crate) fn reaction_area_id() -> egui::Id {
 /// The animation cache of the GIF tab's playing tiles, one per window: a
 /// window whose picker is closed frees its own.
 pub(crate) fn gif_animations(ctx: &egui::Context) -> egui::Id {
-    egui::Id::unique(("gif-picker", ctx.viewport_id()))
+    gif_animations_in(ctx.viewport_id())
+}
+
+/// [`gif_animations`] of the window drawn in `viewport`.
+pub(crate) fn gif_animations_in(viewport: egui::ViewportId) -> egui::Id {
+    egui::Id::unique(("gif-picker", viewport))
 }
 
 /// Whether the GIF tab is what the picker draws this pass.

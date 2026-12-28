@@ -10,7 +10,7 @@ use std::path::PathBuf;
 use std::time::Instant;
 
 use super::{
-    AttachmentId, ComposerMention, ComposerPreview, DropHover, EditDraft, InfoExpanded, InfoFocus,
+    AttachmentId, CallTexture, ComposerMention, ComposerPreview, DropHover, EditDraft, InfoExpanded, InfoFocus,
     JumpHighlight, PasteKeys, PendingFollow, PendingPaste, ScrollRoute, Staged, Sweep,
     UnreadDivider,
 };
@@ -59,6 +59,10 @@ pub struct Window {
     /// Account baseline, advanced on unlink without reusing an old destination lifetime.
     /// Reply target in the open chat.
     pub reply_to: Option<crate::model::ReplyTarget>,
+    /// A starred row asked to reply: the quote starts once the message it
+    /// points at is loaded, because the composer drops a quote whose message
+    /// has not arrived yet.
+    pub reply_when_loaded: Option<(ChatId, String)>,
     /// Outgoing message being edited.
     pub editing: Option<String>,
     /// What the composer held, set aside while it holds the message being
@@ -220,6 +224,13 @@ pub struct Window {
     pub(super) pending_follow: Option<PendingFollow>,
     /// Active voice recorder.
     pub recording: Option<Recorder>,
+    /// The camera, while it is open to take a photo.
+    pub camera: Option<crate::camera::Viewfinder>,
+    /// The account and chat the camera was opened for, the only ones its
+    /// photo goes to: a chat id means something only in its own account.
+    pub camera_chat: Option<(AccountId, ChatId)>,
+    /// The viewfinder's picture on the GPU.
+    pub camera_texture: Option<CallTexture>,
     /// Image currently shown in the native preview.
     pub image_preview: Option<PreviewState>,
     /// The motion photo whose clip plays over it: its chat and message.
@@ -396,6 +407,24 @@ impl Window {
         crate::ui::conversation::keep_selection_view(ctx, &self.selection_view);
     }
 
+    /// Drops what belonged to the egui context of a window that is gone. The
+    /// pictures themselves stay, and a new window uploads them again.
+    pub(super) fn detach(&mut self) {
+        self.camera_texture = None;
+        self.picture_texture = None;
+        self.picture_marks = Default::default();
+        for staged in &mut self.pending {
+            staged.detach();
+        }
+        if let Some(preview) = &mut self.image_preview {
+            preview.clear_prefetch();
+        }
+        self.paste_keys = PasteKeys::default();
+        // A new window starts with nothing focused: a message list that had
+        // focus in the last one does not hold it back from the composer.
+        self.messages_focused = false;
+    }
+
     /// A window on `open_chat`, with nothing typed or opened in it yet.
     pub(super) fn new(open_chat: Option<ChatId>) -> Self {
         Self {
@@ -412,6 +441,7 @@ impl Window {
             mention_start: None,
             mention_selected: 0,
             reply_to: None,
+            reply_when_loaded: None,
             editing: None,
             edit_draft: None,
             composing: false,
@@ -487,6 +517,9 @@ impl Window {
             composer_tools_open: false,
             pending_follow: None,
             recording: None,
+            camera: None,
+            camera_chat: None,
+            camera_texture: None,
             image_preview: None,
             motion_playing: None,
             sticker_view: None,

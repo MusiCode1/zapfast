@@ -3911,6 +3911,8 @@ pub enum Action {
     /// Steps forward again after a back step.
     NavigateForward,
     OpenChat(ChatId),
+    /// Opens the chat in a window of its own, or brings that one forward.
+    OpenChatWindow(ChatId),
     /// Starts a voice call with the chat: the person, or everyone in a group.
     StartCall(ChatId),
     /// Starts a video call with the chat: the person, or everyone in a group.

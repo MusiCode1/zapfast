@@ -34,9 +34,9 @@ pub(crate) fn picture_rect(screen: Rect, size: Vec2) -> Rect {
 
 /// Draws the camera over the whole window while it is open.
 pub fn show(app: &mut App, ctx: &egui::Context) {
-    let Some(camera) = &app.camera else {
+    let Some(camera) = &app.window.camera else {
         // The last frame's texture goes with the camera.
-        app.camera_texture = None;
+        app.window.camera_texture = None;
         return;
     };
     let error = camera.error();
@@ -73,7 +73,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
             let texture = frame.as_ref().map(|frame| {
                 let id = super::call::call_texture(
                     ui,
-                    &mut app.camera_texture,
+                    &mut app.window.camera_texture,
                     "camera-viewfinder",
                     frame,
                 );

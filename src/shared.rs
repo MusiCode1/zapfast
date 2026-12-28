@@ -32,10 +32,12 @@ pub fn frame(ctx: &egui::Context) -> u64 {
 
 /// Draws every window but the main one headless, the way eframe draws them:
 /// inside the main window's frame, each with the input `input` gives it.
+/// `drawn` sees what came of it.
 #[cfg(test)]
 pub(crate) fn headless_windows(
     ctx: &egui::Context,
     input: impl Fn(ViewportId) -> egui::RawInput + 'static,
+    drawn: impl Fn(ViewportId, &egui::ViewportBuilder, &egui::FullOutput) + 'static,
 ) {
     ctx.set_embed_viewports(false);
     egui::Context::set_immediate_viewport_renderer(move |ctx, mut window| {
@@ -45,6 +47,7 @@ pub(crate) fn headless_windows(
         input.viewports.entry(this).or_default();
         let mut output = ctx.run_ui(input, |ui| (window.viewport_ui_cb)(ui));
         output.textures_delta.clear();
+        drawn(this, &window.builder, &output);
     });
 }
 
@@ -55,7 +58,7 @@ mod tests {
     #[test]
     fn windows_share_what_is_kept_and_the_frame() {
         let ctx = egui::Context::default();
-        headless_windows(&ctx, |_| egui::RawInput::default());
+        headless_windows(&ctx, |_| egui::RawInput::default(), |_, _, _| {});
         let kept = egui::Id::unique("shared-fixture");
         let second = ViewportId::from_hash_of("second");
         let mut seen = Vec::new();

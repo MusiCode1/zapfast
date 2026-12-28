@@ -127,8 +127,9 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     );
     // The chat list, or its rail of avatars, stands at the header's level
     // beside the conversation: it casts the same shadow across it, from
-    // under the header down. A narrow window has no list beside it.
-    if !super::narrow(ui.ctx()) {
+    // under the header down. A narrow window has no list beside it, nor has
+    // a chat's own.
+    if !super::narrow(ui.ctx()) && !app.in_chat_window() {
         let rtl = app.locale.rtl();
         widgets::paint_shadow_beside(
             ui,
@@ -451,7 +452,7 @@ fn header(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> Rect {
             // reaches: beside its own buttons, or above them when narrow.
             let room = super::caption_room(ui.ctx(), ui.max_rect(), HEADER_MIN_CONTENT);
             ui.add_space(room.top);
-            let narrow = super::narrow(ui.ctx());
+            let narrow = super::narrow(ui.ctx()) && !app.in_chat_window();
             // Mirrored, the avatar and name start on the right and the
             // buttons end on the left; the caption buttons keep their corner.
             let rtl = app.locale.rtl();
@@ -852,7 +853,7 @@ fn header(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> Rect {
                                 app.actions.push(Action::CopyText(format!("+{phone}")));
                             }
                             if super::menu::item(ui, Some(Icon::X), close_label.as_ref()) {
-                                app.actions.push(Action::CloseChat);
+                                app.actions.push(app.close_chat_action());
                             }
                         });
                     // A person's chat calls them and a group's starts a call
@@ -3369,6 +3370,7 @@ struct TextSelectionRows {
 /// beneath the header, which a vibrant window lays over it.
 fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32) {
     let palette = app.palette;
+    let close_chat = app.close_chat_action();
     // Taken up front: `names_or` below borrows the rest of `app` for the
     // whole function, so a pending scroll must come out before that.
     let pending_scroll = app.window.scroll_page.take();
@@ -4744,7 +4746,7 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32) {
                     .frame(widgets::menu_frame(&palette))
                     .show(|ui| {
                         if widgets::menu_item(ui, &palette, Some(Icon::X), close_label.as_ref()) {
-                            actions.push(Action::CloseChat);
+                            actions.push(close_chat.clone());
                             ui.close();
                         }
                     });
