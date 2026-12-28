@@ -79,14 +79,23 @@ jobs:
         with:
           shared-key: chat-windows-perf
           cache-on-failure: true
+      # The two take turns, so that a slower stretch of the runner hits both.
       - run: |
-          run() {
+          set -euo pipefail
+          build() {
             cargo test --release --config profile.release.lto=false --config profile.release.codegen-units=16 \
-              --locked --features demo --lib -- "$@" --ignored --nocapture --test-threads=1
+              --locked --features demo --lib --no-run --message-format=json |
+              jq -r 'select(.executable != null and .profile.test) | .executable' | tail -1 | xargs -I{} cp {} "../$1"
           }
-          run demo::perf::perf_heavy_screens demo::perf::perf_chat_windows | tee after.txt
-          git checkout -q 94d469c3
-          run demo::perf::perf_heavy_screens | tee before.txt
+          build after
+          git checkout -q 6bce24b
+          build before
+          for round in 1 2 3; do
+            for side in before after; do
+              "../$side" demo::perf::perf_heavy_screens --ignored --nocapture --test-threads=1 | tee "$side-$round.txt"
+            done
+          done
+          ../after demo::perf::perf_chat_windows --ignored --nocapture --test-threads=1 | tee windows.txt
       - uses: actions/upload-artifact@v7
         with:
           name: perf
