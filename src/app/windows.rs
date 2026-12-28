@@ -33,6 +33,10 @@ const MIN_SIZE: egui::Vec2 = egui::vec2(360.0, 300.0);
 /// one window loses it before the next one is known to have it.
 const FOCUS_MOVES: Duration = Duration::from_millis(150);
 
+/// How long the desktop may still settle a new window's size, as nobody
+/// resizes one that soon.
+const SIZE_SETTLES: Duration = Duration::from_secs(1);
+
 /// A window that shows one chat.
 pub(super) struct ChatWindow {
     id: u64,
@@ -54,9 +58,12 @@ pub(super) struct ChatWindow {
     /// The size it was made with, constant while it is open: egui resizes a
     /// window whose builder asks for another one.
     opened_size: egui::Vec2,
+    /// The size it is made with the next time.
     size: egui::Vec2,
-    /// Whether it was drawn since it was last made.
-    shown: bool,
+    /// The size it was last drawn in.
+    drawn_size: egui::Vec2,
+    /// When it was first drawn since it was last made.
+    made: Option<Instant>,
     /// Whether it had the focus when it was last drawn.
     focused: bool,
     /// When it last got the focus.
@@ -638,7 +645,8 @@ impl App {
             title: String::new(),
             opened_size: SIZE,
             size: SIZE,
-            shown: false,
+            drawn_size: SIZE,
+            made: None,
             focused: false,
             used: None,
             raise: true,
@@ -803,7 +811,7 @@ impl App {
             && self
                 .windows
                 .chat(id)
-                .is_some_and(|chat| chat.raise && chat.shown && !chat.in_root);
+                .is_some_and(|chat| chat.raise && chat.made.is_some() && !chat.in_root);
         let anew = anew.then(|| self.windows.number());
         let Some(chat) = self.windows.chat_mut(id) else {
             return;
@@ -813,7 +821,7 @@ impl App {
         let new_look = chat.look != Some(palette);
         chat.look = Some(palette);
         if chat.in_root {
-            chat.shown = true;
+            chat.made.get_or_insert_with(Instant::now);
             if chat.title != title {
                 ctx.send_viewport_cmd_to(ViewportId::ROOT, ViewportCommand::Title(title.clone()));
                 chat.title = title;
@@ -833,8 +841,10 @@ impl App {
             crate::animation::release(ctx, crate::ui::picker::gif_animations_in(chat.viewport()));
             chat.shown_as = number;
             chat.opened_size = chat.size;
+            chat.made = None;
         }
-        let made = !std::mem::replace(&mut chat.shown, true) || anew.is_some();
+        let made = chat.made.is_none();
+        chat.made.get_or_insert_with(Instant::now);
         chat.title = title;
         let viewport = chat.viewport();
         let builder = chat.builder(&badge, chat.opened_size, 1.0);
@@ -882,7 +892,7 @@ impl App {
             return;
         }
         for chat in &mut self.windows.chats {
-            if chat.shown && std::mem::take(&mut chat.raise) {
+            if chat.made.is_some() && std::mem::take(&mut chat.raise) {
                 // Only a window that is made can use it.
                 self.window_activation.take();
                 bring_forward(ctx, chat.viewport());
@@ -905,7 +915,11 @@ impl App {
         self.end_window(ctx, frame);
         let size = ctx.content_rect().size();
         if let Some(chat) = self.windows.chat_mut(id) {
-            chat.size = size;
+            let settled = chat
+                .made
+                .is_some_and(|made| made.elapsed() >= SIZE_SETTLES);
+            let last = std::mem::replace(&mut chat.drawn_size, size);
+            chat.size = policy::next_size(chat.size, last, size, settled);
         }
     }
 
@@ -968,7 +982,7 @@ impl App {
             chat.window.detach();
             chat.memory = IdTypeMap::default();
             chat.look = None;
-            chat.shown = false;
+            chat.made = None;
             // A new window gets the focus anew, and gives it to the message
             // field.
             chat.focused = false;

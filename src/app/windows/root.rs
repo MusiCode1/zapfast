@@ -231,7 +231,7 @@ impl App {
             .windows
             .chats
             .iter_mut()
-            .find(|chat| chat.in_root && chat.shown)
+            .find(|chat| chat.in_root && chat.made.is_some())
             .is_some_and(|chat| std::mem::take(&mut chat.raise));
         if asked {
             self.show_root(ctx, MainIs::Open, others);

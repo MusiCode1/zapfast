@@ -752,6 +752,48 @@ fn perf_heavy_screens() {
     println!("PERF-END heavy");
 }
 
+/// The main window alone, and with one and three chats in windows of their
+/// own: every window is drawn in every frame.
+#[test]
+#[ignore = "performance measurement, run by hand"]
+fn perf_chat_windows() {
+    println!("PERF-BEGIN chat-windows");
+    for windows in [0, 1, 3] {
+        let mut app = app();
+        grow(&mut app, 4, 4, 1500, false);
+        let chat = |n: usize| format!("4915{n:08}@s.whatsapp.net");
+        app.actions.push(crate::model::Action::OpenChat(chat(0)));
+        let mut h = Harness::with_app(app, true);
+        let ctx = h.ctx.clone();
+        crate::shared::headless_windows(
+            &h.ctx,
+            |_| egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(480.0, 720.0),
+                )),
+                ..Default::default()
+            },
+            move |_, _, output| {
+                let shapes = output.shapes.clone();
+                std::hint::black_box(ctx.tessellate(shapes, output.pixels_per_point));
+            },
+        );
+        h.settle();
+        for n in 1..=windows {
+            h.app
+                .actions
+                .push(crate::model::Action::OpenChatWindow(chat(n)));
+        }
+        h.settle();
+        let label = format!("{windows}-chat-windows");
+        rest(&mut h, &label, 300);
+        scroll(&mut h, &label, OVER_CHAT, 150);
+        memory_line(&label, &h);
+    }
+    println!("PERF-END chat-windows");
+}
+
 /// The app in the tray: each tick's CPU and the wait it asks the shell for,
 /// summed over a simulated minute.
 #[test]

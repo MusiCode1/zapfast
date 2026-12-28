@@ -59,6 +59,8 @@ struct Desk {
     input: Rc<RefCell<HashMap<ViewportId, Vec<egui::Event>>>>,
     /// The windows the desktop asks to close.
     closed: Vec<ViewportId>,
+    /// The size the desktop gives a chat's window.
+    room: Rc<Cell<egui::Vec2>>,
     shown: Rc<RefCell<HashMap<ViewportId, Shown>>>,
     directory: tempfile::TempDir,
 }
@@ -181,6 +183,7 @@ impl Desk {
             front: Rc::new(Cell::new(ViewportId::ROOT)),
             input: Rc::default(),
             closed: Vec::new(),
+            room: Rc::new(Cell::new(SIZE)),
             shown: Rc::default(),
             directory,
         };
@@ -220,9 +223,10 @@ impl Desk {
             &self.ctx,
             {
                 let (front, input) = (self.front.clone(), self.input.clone());
+                let room = self.room.clone();
                 move |viewport| {
                     let events = input.borrow_mut().remove(&viewport).unwrap_or_default();
-                    raw_input(viewport, SIZE, front.get() == viewport, events)
+                    raw_input(viewport, room.get(), front.get() == viewport, events)
                 }
             },
             {
@@ -275,7 +279,7 @@ impl Desk {
         let size = if self.app.main_in_root() {
             egui::vec2(1180.0, 780.0)
         } else {
-            SIZE
+            self.room.get()
         };
         let mut input = raw_input(ViewportId::ROOT, size, front == ViewportId::ROOT, events);
         for chat in &self.app.windows.chats {
@@ -1035,6 +1039,33 @@ fn on_wayland_a_chat_takes_the_place_of_the_closed_main_window() {
         size,
         "a chat's size is not the main window's"
     );
+}
+
+#[test]
+fn a_chat_keeps_its_size_in_the_windows_made_again_for_it() {
+    let mut desk = Desk::wayland();
+    // A desktop that draws the title bar inside the size it was asked for.
+    desk.room.set(SIZE - egui::vec2(0.0, 35.0));
+    let ann = desk.open_apart(ANN);
+    let asked = |desk: &Desk| desk.app.windows.chat(ann).unwrap().size;
+    assert_eq!(asked(&desk), SIZE);
+    // In the main window's place, and in its own again.
+    desk.close_main();
+    assert_eq!(asked(&desk), SIZE);
+    desk.act(Action::ShowWindow);
+    assert_eq!(asked(&desk), SIZE);
+
+    // The reader makes it smaller, once it stands.
+    let chat = desk.app.windows.chat_mut(ann).unwrap();
+    chat.made = Instant::now().checked_sub(SIZE_SETTLES);
+    desk.settle();
+    assert_eq!(asked(&desk), SIZE);
+    let smaller = egui::vec2(400.0, 500.0);
+    desk.room.set(smaller);
+    desk.settle();
+    assert_eq!(asked(&desk), smaller);
+    desk.close_main();
+    assert_eq!(asked(&desk), smaller);
 }
 
 #[test]

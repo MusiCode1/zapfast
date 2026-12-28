@@ -430,6 +430,21 @@ pub fn root_shows(root: MainIs, others: bool, hides: bool) -> Showing {
     }
 }
 
+/// The size a window is made with the next time: the one it was made with,
+/// `asked`, until the reader resizes it. Some Wayland desktops give a window
+/// less than it asked for, by the height of the title bar drawn in it, so
+/// asking for the size it got would make it smaller every time. `last` and
+/// `now` are the sizes of its last two frames; before it `settled`, only the
+/// desktop changes them.
+pub fn next_size(
+    asked: egui::Vec2,
+    last: egui::Vec2,
+    now: egui::Vec2,
+    settled: bool,
+) -> egui::Vec2 {
+    if settled && now != last { now } else { asked }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -474,6 +489,15 @@ mod tests {
                 text: "hi".to_owned(),
             },
         ]
+    }
+
+    #[test]
+    fn a_window_keeps_the_size_it_asked_for_until_it_is_resized() {
+        let [asked, got, resized] = [720.0, 685.0, 500.0].map(|height| egui::vec2(480.0, height));
+        assert_eq!(next_size(asked, asked, got, false), asked);
+        assert_eq!(next_size(asked, got, got, true), asked);
+        assert_eq!(next_size(asked, got, resized, true), resized);
+        assert_eq!(next_size(resized, resized, resized, true), resized);
     }
 
     #[test]
