@@ -392,7 +392,7 @@ mod tests {
                 Route::Here,
             ),
             (
-                Action::OpenUrl("https://call.whatsapp.com/voice/AbCd123".to_owned()),
+                Action::OpenUrl("https://call.whatsapp.com/voice/AbCdEf1234567890".to_owned()),
                 Route::Main,
             ),
             (Action::StartCall(chat()), Route::Main),

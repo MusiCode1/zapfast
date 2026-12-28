@@ -474,7 +474,11 @@ impl App {
 
     /// Leaves an action that brings a chat on screen to that chat's own
     /// window, which comes forward. Answers it back when there is none.
-    pub(super) fn leave_to_own_window(&mut self, account: &AccountId, action: Action) -> Option<Action> {
+    pub(super) fn leave_to_own_window(
+        &mut self,
+        account: &AccountId,
+        action: Action,
+    ) -> Option<Action> {
         let Some(id) = policy::opens(&action)
             .and_then(|(named, chat)| self.showing(named.unwrap_or(account), chat))
         else {
