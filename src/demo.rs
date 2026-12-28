@@ -31469,6 +31469,54 @@ mod tests {
         }
     }
 
+    /// In a narrow window the hint under the field is cut short before the
+    /// button at the row's end, rather than drawn under it.
+    #[test]
+    fn the_shortcut_hint_ends_before_the_button_after_it() {
+        use crate::i18n::{Locale, gettext};
+        for locale in [Locale::English, Locale::Arabic] {
+            let mut app = app();
+            app.settings.show_shortcut_hints = true;
+            app.locale = locale;
+            let ctx = egui::Context::default();
+            app.attach(&ctx);
+            let size = egui::vec2(760.0, 780.0);
+            render_sized(&mut app, &ctx, size);
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+                    ..Default::default()
+                },
+                |ui| app.frame_ui(ui),
+            );
+            output.textures_delta.clear();
+            let tip = gettext(locale, "All shortcuts ({})")
+                .replace("{}", &crate::ui::keys::label("Ctrl+/"));
+            let button = crate::ui::focus::named_button(&ctx, &tip)
+                .and_then(|id| ctx.read_response(id))
+                .expect("the button is drawn")
+                .rect;
+            // The only text in the button's row.
+            let hint = output
+                .shapes
+                .iter()
+                .find_map(|clipped| match &clipped.shape {
+                    egui::Shape::Text(text) if text.galley.elided => {
+                        let rect = text.visual_bounding_rect();
+                        button.y_range().contains(rect.center().y).then_some(rect)
+                    }
+                    _ => None,
+                })
+                .unwrap_or_else(|| panic!("{locale:?}: the hint is cut short"));
+            let clear = if locale.rtl() {
+                button.right() <= hint.left()
+            } else {
+                hint.right() <= button.left()
+            };
+            assert!(clear, "{locale:?}: the hint {hint:?} is under {button:?}");
+        }
+    }
+
     /// A keystroke that wraps the draft onto another line, or joins it back,
     /// shows the grown field in that same frame: sizing it from the frame
     /// before made the field and its text jump while typing.

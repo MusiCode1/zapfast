@@ -2328,9 +2328,8 @@ fn composer(app: &mut App, ui: &mut egui::Ui, chat: &Chat, review_send: Option<b
                     {
                         app.actions.push(Action::SetShortcutHints(false));
                     }
-                    theme::text(ui, &hint, theme::regular(11.0), palette.dim);
-                    // Open the shortcut list without consuming typed `?`.
                     ui.with_layout(super::mirror::end_to_start(app.locale.rtl(), Align::Center), |ui| {
+                        // Open the shortcut list without consuming typed `?`.
                         if theme::icon_button(
                             ui,
                             Icon::Keyboard,
@@ -2344,6 +2343,11 @@ fn composer(app: &mut App, ui: &mut egui::Ui, chat: &Chat, review_send: Option<b
                         {
                             app.actions.push(Action::ShowDialog(Dialog::Shortcuts));
                         }
+                        // The hint has the room left, which a narrow window
+                        // cuts short.
+                        ui.with_layout(super::mirror::start_to_end(app.locale.rtl(), Align::Center), |ui| {
+                            theme::text(ui, &hint, theme::regular(11.0), palette.dim);
+                        });
                     });
                 });
             }
