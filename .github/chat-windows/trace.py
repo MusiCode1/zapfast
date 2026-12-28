@@ -62,6 +62,9 @@ insert(
 insert(
     "src/app/windows.rs",
     "        crate::ui::show_chat_window(self, ui);\n",
-    '        super::trace(&format!("chat{id}"));\n',
+    '        super::trace(&format!("chat{id}"));\n'
+    '        if std::path::Path::new(&std::env::var("DESK").unwrap()).join("busy").exists() {\n'
+    '            ctx.request_repaint();\n'
+    '        }\n',
     before=True,
 )

@@ -1,0 +1,235 @@
+diff --git a/crates/eframe/src/native/glow_integration.rs b/crates/eframe/src/native/glow_integration.rs
+index d3b1cf8..6ade368 100644
+--- a/crates/eframe/src/native/glow_integration.rs
++++ b/crates/eframe/src/native/glow_integration.rs
+@@ -503,6 +503,16 @@ impl WinitApp for GlowWinitApp<'_> {
+             .copied()
+     }
+ 
++    fn may_show_children(&self, window_id: WindowId) -> bool {
++        self.running.as_ref().is_some_and(|running| {
++            let glutin = running.glutin.borrow();
++            glutin
++                .viewport_from_window
++                .get(&window_id)
++                .is_some_and(|id| is_immediate_child_visible(&glutin.viewports, *id))
++        })
++    }
++
+     fn save(&mut self) {
+         log::debug!("WinitApp::save called");
+         if let Some(running) = self.running.as_mut() {
+@@ -701,9 +711,14 @@ impl GlowWinitRunning<'_> {
+             let mut raw_input = egui_winit.take_egui_input(window);
+             let viewport_ui_cb = viewport.viewport_ui_cb.clone();
+ 
+-            let show_ui = mode == PassMode::Full
+-                && (is_visible
+-                    || is_viewport_or_descendant_visible(&glutin.viewports, viewport_id));
++            let show_ui = match mode {
++                PassMode::Full => {
++                    is_visible || is_viewport_or_descendant_visible(&glutin.viewports, viewport_id)
++                }
++                PassMode::Overdue => is_immediate_child_visible(&glutin.viewports, viewport_id),
++            };
++            // Without its `RedrawRequested`, painting it could block, and would show nothing:
++            let is_visible = is_visible && mode == PassMode::Full;
+ 
+             self.integration.pre_update();
+ 
+@@ -1766,6 +1781,17 @@ fn is_viewport_or_descendant_visible(
+     })
+ }
+ 
++/// Whether an immediate viewport inside this one may be visible, even if this one isn't.
++fn is_immediate_child_visible(viewports: &OrderedViewportIdMap<Viewport>, viewport_id: ViewportId) -> bool {
++    viewports.values().any(|child| {
++        child.ids.parent == viewport_id
++            && child.ids.this != viewport_id // ROOT is its own parent; avoid self-recursion.
++            && child.class == ViewportClass::Immediate
++            && (child.info.visible().unwrap_or(true)
++                || is_immediate_child_visible(viewports, child.ids.this))
++    })
++}
++
+ /// This is called (via a callback) by user code to render immediate viewports,
+ /// i.e. viewport that are directly nested inside a parent viewport.
+ fn render_immediate_viewport(
+diff --git a/crates/eframe/src/native/run.rs b/crates/eframe/src/native/run.rs
+index 26f7683..f73dd70 100644
+--- a/crates/eframe/src/native/run.rs
++++ b/crates/eframe/src/native/run.rs
+@@ -31,10 +31,18 @@ const INVISIBLE_WINDOW_REPAINT_INTERVAL: Duration = Duration::from_millis(100);
+ /// On Wayland, `RedrawRequested` waits for the compositor's frame callback, and compositors
+ /// may withhold those from a window that isn't shown (e.g. one covered by a fullscreen window),
+ /// without telling us that it is occluded. Nothing we paint would be shown, and presenting could
+-/// block, so until the compositor asks for a frame again we only run [`crate::App::logic`].
++/// block, so until the compositor asks for a frame again we only run [`crate::App::logic`],
++/// and the ui if there are immediate viewports inside the window, which may be shown.
+ /// See <https://github.com/emilk/egui/issues/5136>.
+ const MISSED_REDRAW_TIMEOUT: Duration = Duration::from_millis(250);
+ 
++/// How long to wait for the `RedrawRequested` of a window that missed one, while there are
++/// immediate viewports inside it.
++///
++/// They are drawn by its pass alone, and may well be shown while it isn't. Nothing paces them
++/// then, so this does.
++const CHILDREN_REPAINT_INTERVAL: Duration = Duration::from_micros(16_667);
++
+ // ----------------------------------------------------------------------------
+ fn create_event_loop(native_options: &mut epi::NativeOptions) -> Result<EventLoop<UserEvent>> {
+     #[cfg(target_os = "android")]
+@@ -92,6 +100,12 @@ struct WinitAppWrapper<T: WinitApp> {
+     /// Windows we asked to redraw, and when to give up waiting for their `RedrawRequested`.
+     windows_redraw_deadlines: HashMap<WindowId, Instant>,
+ 
++    /// Windows whose `RedrawRequested` was overdue, and when they last got one since.
++    ///
++    /// One alone doesn't mean that a window is shown again: some compositors send a hidden
++    /// window a frame callback every second or so.
++    withheld_windows: HashMap<WindowId, Option<Instant>>,
++
+     winit_app: T,
+     return_result: Result<(), crate::Error>,
+     run_and_return: bool,
+@@ -106,6 +120,7 @@ impl<T: WinitApp> WinitAppWrapper<T> {
+         Self {
+             windows_next_repaint_times: HashMap::default(),
+             windows_redraw_deadlines: HashMap::default(),
++            withheld_windows: HashMap::default(),
+             winit_app,
+             return_result: Ok(()),
+             run_and_return,
+@@ -235,9 +250,16 @@ impl<T: WinitApp> WinitAppWrapper<T> {
+                         // busy-loops a whole CPU core.
+                         // See https://github.com/emilk/egui/issues/8326.
+                         window.request_redraw();
++                        let timeout = if self.withheld_windows.contains_key(window_id)
++                            && self.winit_app.may_show_children(*window_id)
++                        {
++                            CHILDREN_REPAINT_INTERVAL
++                        } else {
++                            MISSED_REDRAW_TIMEOUT
++                        };
+                         self.windows_redraw_deadlines
+                             .entry(*window_id)
+-                            .or_insert(now + MISSED_REDRAW_TIMEOUT);
++                            .or_insert(now + timeout);
+                     }
+                 } else {
+                     log::trace!("No window found for {window_id:?}");
+@@ -280,10 +302,11 @@ impl<T: WinitApp> WinitAppWrapper<T> {
+             // `handle_event_result` re-enters `check_redraw_requests`, which may already
+             // have handled this window, so only run it if the deadline is still there:
+             if self.windows_redraw_deadlines.remove(&window_id).is_some() {
+-                log::trace!("RedrawRequested is overdue for {window_id:?}: running logic only");
++                log::trace!("RedrawRequested is overdue for {window_id:?}: not painting it");
++                self.withheld_windows.entry(window_id).or_default();
+                 let event_result =
+                     self.winit_app
+-                        .run_ui_and_paint(event_loop, window_id, PassMode::LogicOnly);
++                        .run_ui_and_paint(event_loop, window_id, PassMode::Overdue);
+                 self.handle_event_result(event_loop, event_result);
+             }
+         }
+@@ -438,6 +461,15 @@ impl<T: WinitApp> ApplicationHandler<UserEvent> for WinitAppWrapper<T> {
+             let event_result = match event {
+                 winit::event::WindowEvent::RedrawRequested => {
+                     self.windows_redraw_deadlines.remove(&window_id);
++                    if let Some(last) = self.withheld_windows.get_mut(&window_id) {
++                        let now = Instant::now();
++                        if last
++                            .replace(now)
++                            .is_some_and(|last| now - last < MISSED_REDRAW_TIMEOUT)
++                        {
++                            self.withheld_windows.remove(&window_id);
++                        }
++                    }
+                     self.winit_app
+                         .run_ui_and_paint(event_loop, window_id, PassMode::Full)
+                 }
+diff --git a/crates/eframe/src/native/wgpu_integration.rs b/crates/eframe/src/native/wgpu_integration.rs
+index e2f1a44..f8e8cb1 100644
+--- a/crates/eframe/src/native/wgpu_integration.rs
++++ b/crates/eframe/src/native/wgpu_integration.rs
+@@ -415,6 +415,16 @@ impl WinitApp for WgpuWinitApp<'_> {
+             .flatten()
+     }
+ 
++    fn may_show_children(&self, window_id: WindowId) -> bool {
++        self.running.as_ref().is_some_and(|running| {
++            let shared = running.shared.borrow();
++            shared
++                .viewport_from_window
++                .get(&window_id)
++                .is_some_and(|id| is_immediate_child_visible(&shared.viewports, *id))
++        })
++    }
++
+     fn window_id_from_viewport_id(&self, id: ViewportId) -> Option<WindowId> {
+         Some(
+             self.running
+@@ -700,8 +710,14 @@ impl WgpuWinitRunning<'_> {
+             };
+             let mut raw_input = egui_winit.take_egui_input(window);
+ 
+-            let show_ui = mode == PassMode::Full
+-                && (is_visible || is_viewport_or_descendant_visible(viewports, viewport_id));
++            let show_ui = match mode {
++                PassMode::Full => {
++                    is_visible || is_viewport_or_descendant_visible(viewports, viewport_id)
++                }
++                PassMode::Overdue => is_immediate_child_visible(viewports, viewport_id),
++            };
++            // Without its `RedrawRequested`, painting it could block, and would show nothing:
++            let is_visible = is_visible && mode == PassMode::Full;
+ 
+             integration.pre_update();
+ 
+@@ -1220,6 +1236,17 @@ fn is_viewport_or_descendant_visible(viewports: &Viewports, viewport_id: Viewpor
+     })
+ }
+ 
++/// Whether an immediate viewport inside this one may be visible, even if this one isn't.
++fn is_immediate_child_visible(viewports: &Viewports, viewport_id: ViewportId) -> bool {
++    viewports.values().any(|child| {
++        child.ids.parent == viewport_id
++            && child.ids.this != viewport_id // ROOT is its own parent; avoid self-recursion.
++            && child.class == ViewportClass::Immediate
++            && (child.info.visible().unwrap_or(true)
++                || is_immediate_child_visible(viewports, child.ids.this))
++    })
++}
++
+ fn render_immediate_viewport(
+     beginning: Instant,
+     shared: &RefCell<SharedState>,
+diff --git a/crates/eframe/src/native/winit_integration.rs b/crates/eframe/src/native/winit_integration.rs
+index 67a8521..a5adba0 100644
+--- a/crates/eframe/src/native/winit_integration.rs
++++ b/crates/eframe/src/native/winit_integration.rs
+@@ -60,11 +60,12 @@ pub enum PassMode {
+     /// Run [`crate::App::logic`], plus the ui and painting if the viewport is visible.
+     Full,
+ 
+-    /// Run only [`crate::App::logic`]: no egui pass and no painting.
++    /// Run [`crate::App::logic`] and don't paint the viewport. The ui runs only if there are
++    /// immediate viewports inside it that may be visible, since only its pass paints those.
+     ///
+     /// Used when the window was asked to redraw, but the windowing system hasn't let it
+     /// (e.g. a Wayland compositor withholding frame callbacks from a hidden window).
+-    LogicOnly,
++    Overdue,
+ }
+ 
+ /// Create an egui context, restoring it from storage if possible.
+@@ -131,6 +132,9 @@ pub trait WinitApp {
+ 
+     fn window_id_from_viewport_id(&self, id: ViewportId) -> Option<WindowId>;
+ 
++    /// Whether there are immediate viewports inside this window that may be visible.
++    fn may_show_children(&self, window_id: WindowId) -> bool;
++
+     fn save(&mut self);
+ 
+     fn save_and_destroy(&mut self);

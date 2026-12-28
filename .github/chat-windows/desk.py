@@ -304,7 +304,15 @@ def find(title):
     print(f"  ! no window {title}", flush=True)
 
 
-def phase(name, seconds=4):
+def busy(name):
+    """How often the windows draw when a chat has something new all the time."""
+    flag = DESK / "busy"
+    flag.touch()
+    phase(name, picture=False)
+    flag.unlink()
+
+
+def phase(name, seconds=4, picture=True):
     """Lets the change settle, then counts what is drawn."""
     global shots
     time.sleep(2)
@@ -317,6 +325,8 @@ def phase(name, seconds=4):
             [" focused" * w["focused"], " hidden" * bool(w["hidden"])]
         )
         print(f"  - {w['title']!r} {w['at']}{marks}")
+    if not picture:
+        return
     shots += 1
     try:
         desk.shot(DESK / f"{shots:02}-{name.replace(' ', '-')}.png")
@@ -343,8 +353,10 @@ def on(title, what):
 def steps():
     time.sleep(6)
     phase("opened")
+    busy("a busy chat with all open")
     on(MAIN, "hide")
     phase("main hidden by the desktop")
+    busy("a busy chat with main hidden")
     if desk.type:
         on(ONE, "focus")
         time.sleep(1)
@@ -359,6 +371,7 @@ def steps():
         phase("typed with all open")
     on(MAIN, "close")
     phase("main closed")
+    busy("a busy chat with main closed")
     on(ONE, "hide")
     phase("first chat hidden without main")
     on(ONE, "show")
@@ -372,8 +385,10 @@ def steps():
     phase("main hidden from the tray")
     tray()
     phase("main back again")
+    on(MAIN, "hide")
     on(ONE, "close")
-    phase("first chat closed")
+    phase("first chat closed with main hidden")
+    on(MAIN, "show")
     on(MAIN, "close")
     phase("main closed with one chat")
     on(TWO, "close")

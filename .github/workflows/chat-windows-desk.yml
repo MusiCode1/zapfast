@@ -36,11 +36,60 @@ jobs:
           shared-key: chat-windows-desk
           cache-on-failure: true
       - run: python3 .github/chat-windows/trace.py
-      - run: cargo build --locked --features demo --config profile.dev.debug=false --config profile.dev.opt-level=1
+      - name: eframe with the fix the chats' windows need on Wayland
+        run: bash .github/chat-windows/eframe.sh
+      - run: cargo build --features demo --config profile.dev.debug=false --config profile.dev.opt-level=1
       - uses: actions/upload-artifact@v7
         with:
           name: zapfast
           path: target/debug/zapfast
+
+  eframe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y libxkbcommon-dev libwayland-dev libgl1-mesa-dev
+          bash .github/chat-windows/eframe.sh
+      - run: rustup component add rustfmt clippy && cargo fmt -p eframe -- --check
+        working-directory: egui
+      - run: cargo clippy -p eframe --all-targets --all-features -- -D warnings
+        working-directory: egui
+
+  # The main window's cost before and after, and that of more windows.
+  perf:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@stable
+      - name: GUI build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libxkbcommon-dev libwayland-dev libgl1-mesa-dev libasound2-dev libpipewire-0.3-dev clang libclang-dev cmake perl
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: chat-windows-perf
+          cache-on-failure: true
+      - run: |
+          run() {
+            cargo test --release --config profile.release.lto=false --config profile.release.codegen-units=16 \
+              --locked --features demo --lib -- "$@" --ignored --nocapture --test-threads=1
+          }
+          run demo::perf::perf_heavy_screens demo::perf::perf_chat_windows | tee after.txt
+          git checkout -q 94d469c3
+          run demo::perf::perf_heavy_screens | tee before.txt
+      - uses: actions/upload-artifact@v7
+        with:
+          name: perf
+          path: "*.txt"
 
   desk:
     needs: build
