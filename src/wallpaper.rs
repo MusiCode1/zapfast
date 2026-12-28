@@ -165,7 +165,7 @@ fn image_texture_id() -> egui::Id {
 /// texture; a window that finds them gone asks for another decode and has
 /// none until it lands.
 fn image_texture(ctx: &egui::Context, ready: &Ready) -> Option<TextureHandle> {
-    let cached = ctx.data(|data| data.get_temp::<ImageTexture>(image_texture_id()));
+    let cached = crate::shared::data(ctx, |data| data.get_temp::<ImageTexture>(image_texture_id()));
     if let Some(cached) = cached.filter(|cached| cached.generation == ready.generation) {
         return Some(cached.texture);
     }
@@ -189,7 +189,7 @@ fn image_texture(ctx: &egui::Context, ready: &Ready) -> Option<TextureHandle> {
         ..TextureOptions::LINEAR
     };
     let texture = ctx.load_texture("chat-wallpaper-image", image, options);
-    ctx.data_mut(|data| {
+    crate::shared::data(ctx, |data| {
         data.insert_temp(
             image_texture_id(),
             ImageTexture {
@@ -203,20 +203,20 @@ fn image_texture(ctx: &egui::Context, ready: &Ready) -> Option<TextureHandle> {
 
 /// Drops the custom image's texture, which frees it once nothing draws it.
 pub fn forget_image(ctx: &egui::Context) {
-    ctx.data_mut(|data| data.remove::<ImageTexture>(image_texture_id()));
+    crate::shared::data(ctx, |data| data.remove::<ImageTexture>(image_texture_id()));
 }
 
 /// The textures a window holds for the custom image and the doodle tile, for
 /// telling them apart in painted shapes.
 #[cfg(test)]
 pub(crate) fn texture_ids(ctx: &egui::Context) -> (Option<egui::TextureId>, egui::TextureId) {
-    let image = ctx.data(|data| data.get_temp::<ImageTexture>(image_texture_id()));
+    let image = crate::shared::data(ctx, |data| data.get_temp::<ImageTexture>(image_texture_id()));
     let doodles = texture(ctx).expect("the doodle tile renders");
     (image.map(|image| image.texture.id()), doodles.id())
 }
 
 fn texture(ctx: &egui::Context) -> Option<TextureHandle> {
-    let cache = ctx.data_mut(|data| {
+    let cache = crate::shared::data(ctx, |data| {
         data.get_temp_mut_or_default::<Cache>(egui::Id::unique("chat-wallpaper"))
             .clone()
     });
@@ -778,7 +778,7 @@ mod tests {
     }
 
     fn texture_generation(ctx: &egui::Context) -> u64 {
-        ctx.data(|data| data.get_temp::<ImageTexture>(image_texture_id()))
+        crate::shared::data(ctx, |data| data.get_temp::<ImageTexture>(image_texture_id()))
             .expect("a texture")
             .generation
     }

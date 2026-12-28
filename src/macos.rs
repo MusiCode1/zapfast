@@ -20,6 +20,7 @@ static EDIT_EVENTS: LazyLock<Arc<Mutex<Vec<egui::Event>>>> =
 static REPAINT: Mutex<Option<egui::Context>> = Mutex::new(None);
 
 /// Menu edits must reach the input before egui processes focus and selection.
+/// They are for the window with the keyboard.
 struct MenuInput(Arc<Mutex<Vec<egui::Event>>>);
 
 impl egui::plugin::Plugin for MenuInput {
@@ -28,6 +29,13 @@ impl egui::plugin::Plugin for MenuInput {
     }
 
     fn input_hook(&mut self, _ctx: &egui::Context, input: &mut egui::RawInput) {
+        let elsewhere = input
+            .viewports
+            .iter()
+            .any(|(id, info)| *id != input.viewport_id && info.focused == Some(true));
+        if elsewhere {
+            return;
+        }
         input
             .events
             .extend(self.0.lock().unwrap_or_else(|p| p.into_inner()).drain(..));
@@ -213,7 +221,7 @@ pub fn attach(ctx: &egui::Context, locale: crate::i18n::Locale) {
     });
     // Demo windows have no tray to activate the app. This also brings a newly
     // recreated window forward after a menu command while running headless.
-    ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+    ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Focus);
 }
 
 /// A native file dialog runs a modal loop, so its text fields must receive

@@ -824,7 +824,7 @@ impl Shell {
             None => log::error!("the frame buffer did not match {width}x{height}"),
         }
         self.shot = None;
-        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Close);
     }
 }
 
@@ -919,8 +919,8 @@ impl Shell {
         self.links.drive(ctx, frame);
         #[cfg(target_os = "windows")]
         if std::mem::take(&mut app.raise_window) && !raise_window(frame) {
-            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
-            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+            ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Minimized(false));
+            ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Focus);
         }
         #[cfg(target_os = "windows")]
         restore_focus(frame);
@@ -954,7 +954,7 @@ impl Shell {
             {
                 let now = ctx.input(|input| input.raw.screen_rect.map(|rect| rect.size()));
                 if now.is_none_or(|now| (now.x - w).abs() > 1.0 || (now.y - h).abs() > 1.0) {
-                    ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(w, h)));
+                    ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::InnerSize(egui::vec2(w, h)));
                 }
             }
             self.drive_shot(ctx);

@@ -48,9 +48,10 @@ pub(crate) fn reaction_area_id() -> egui::Id {
     egui::Id::unique("reaction-picker")
 }
 
-/// The animation cache of the GIF tab's playing tiles.
-pub(crate) fn gif_animations() -> egui::Id {
-    egui::Id::unique("gif-picker")
+/// The animation cache of the GIF tab's playing tiles, one per window: a
+/// window whose picker is closed frees its own.
+pub(crate) fn gif_animations(ctx: &egui::Context) -> egui::Id {
+    egui::Id::unique(("gif-picker", ctx.viewport_id()))
 }
 
 /// Whether the GIF tab is what the picker draws this pass.
@@ -65,7 +66,7 @@ fn gif_tab_shown(app: &App) -> bool {
 /// lock screen's early return, since a locked app draws no picker either.
 pub fn release_gif_animations(app: &App, ctx: &egui::Context) {
     if !gif_tab_shown(app) {
-        crate::animation::release(ctx, gif_animations());
+        crate::animation::release(ctx, gif_animations(ctx));
     }
 }
 
@@ -1279,7 +1280,7 @@ fn gif_tab(app: &mut App, ui: &mut egui::Ui, palette: &Palette) {
                                     path,
                                     rect,
                                     true,
-                                    gif_animations(),
+                                    gif_animations(ui.ctx()),
                                 ) {
                                     crate::animation::Frame::Ready(texture) => Some(texture),
                                     _ => None,

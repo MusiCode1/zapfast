@@ -333,11 +333,7 @@ pub fn selectable_rich_text(
     let (rect, response) = ui.allocate_exact_size(line.size(), Sense::CLICK | Sense::DRAG);
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, ui.is_enabled(), text));
     // Register emoji placements so copied text restores the original sequences.
-    if let Some(rows) = ui.ctx().data(|data| {
-        data.get_temp::<std::sync::Arc<std::sync::Mutex<Vec<crate::transcript::Row>>>>(
-            egui::Id::unique("copy-rows"),
-        )
-    }) {
+    if let Some(rows) = crate::transcript::rows(ui.ctx()) {
         rows.lock()
             .unwrap_or_else(|p| p.into_inner())
             .push(crate::transcript::Row {

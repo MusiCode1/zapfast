@@ -54,7 +54,7 @@ impl Entry {
 struct Registry(Arc<Mutex<HashMap<String, Entry>>>);
 
 fn registry(ctx: &egui::Context) -> Registry {
-    ctx.data_mut(|data| {
+    crate::shared::data(ctx, |data| {
         data.get_temp_mut_or_default::<Registry>(egui::Id::unique("image-cache"))
             .clone()
     })
@@ -65,7 +65,7 @@ fn registry(ctx: &egui::Context) -> Registry {
 /// Re-registers them after [`sweep`] has forgotten the image, or after egui
 /// has dropped them once the texture was uploaded.
 pub fn include(ctx: &egui::Context, uri: &str, bytes: &[u8]) {
-    let frame = ctx.cumulative_frame_nr();
+    let frame = crate::shared::frame(ctx);
     let registry = registry(ctx);
     let mut entries = registry.0.lock().unwrap_or_else(|p| p.into_inner());
     let fresh = match entries.get_mut(uri) {
@@ -94,7 +94,7 @@ pub fn touch(ctx: &egui::Context, uri: &str) {
 /// options keep the URI resident without claiming a default-options texture
 /// already exists for it.
 pub(crate) fn touch_with_options(ctx: &egui::Context, uri: &str, options: egui::TextureOptions) {
-    let frame = ctx.cumulative_frame_nr();
+    let frame = crate::shared::frame(ctx);
     let is_default = options == egui::TextureOptions::default();
     let registry = registry(ctx);
     let mut entries = registry.0.lock().unwrap_or_else(|p| p.into_inner());
@@ -112,19 +112,16 @@ pub(crate) fn touch_with_options(ctx: &egui::Context, uri: &str, options: egui::
 /// Whether `uri` is currently tracked as resident in the image cache, without
 /// updating its recency or triggering a load.
 pub(crate) fn is_resident(ctx: &egui::Context, uri: &str) -> bool {
-    ctx.data(|data| data.get_temp::<Registry>(egui::Id::unique("image-cache")))
-        .is_some_and(|registry| {
-            registry
-                .0
-                .lock()
-                .unwrap_or_else(|p| p.into_inner())
-                .contains_key(uri)
-        })
+    registry(ctx)
+        .0
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .contains_key(uri)
 }
 
 /// Decoded bytes the image under `uri` is weighed at, if it is resident.
 pub(crate) fn resident_bytes(ctx: &egui::Context, uri: &str) -> Option<usize> {
-    let registry = ctx.data(|data| data.get_temp::<Registry>(egui::Id::unique("image-cache")))?;
+    let registry = registry(ctx);
     let entries = registry.0.lock().unwrap_or_else(|p| p.into_inner());
     entries.get(uri).map(Entry::cost)
 }
@@ -133,36 +130,30 @@ pub(crate) fn resident_bytes(ctx: &egui::Context, uri: &str) -> Option<usize> {
 /// [`egui::TextureOptions::default()`], without updating its recency or
 /// triggering a load.
 pub(crate) fn is_default_resident(ctx: &egui::Context, uri: &str) -> bool {
-    ctx.data(|data| data.get_temp::<Registry>(egui::Id::unique("image-cache")))
-        .is_some_and(|registry| {
-            registry
-                .0
-                .lock()
-                .unwrap_or_else(|p| p.into_inner())
-                .get(uri)
-                .is_some_and(|entry| entry.default_options)
-        })
+    registry(ctx)
+        .0
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .get(uri)
+        .is_some_and(|entry| entry.default_options)
 }
 
 /// Returns a resident scaled copy of `file_uri` (preferring the largest decoded
 /// copy, then the most recently drawn), without updating its recency or
 /// triggering a load.
 pub(crate) fn resident_scaled(ctx: &egui::Context, file_uri: &str) -> Option<String> {
-    ctx.data(|data| data.get_temp::<Registry>(egui::Id::unique("image-cache")))
-        .and_then(|registry| {
-            registry
-                .0
-                .lock()
-                .unwrap_or_else(|p| p.into_inner())
-                .iter()
-                .filter(|(key, entry)| {
-                    entry.default_options
-                        && crate::bounded_image::file_of(key) == file_uri
-                        && key.as_str() != file_uri
-                })
-                .max_by_key(|(_, entry)| (entry.bytes.unwrap_or(0), entry.frame))
-                .map(|(key, _)| key.clone())
+    registry(ctx)
+        .0
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .iter()
+        .filter(|(key, entry)| {
+            entry.default_options
+                && crate::bounded_image::file_of(key) == file_uri
+                && key.as_str() != file_uri
         })
+        .max_by_key(|(_, entry)| (entry.bytes.unwrap_or(0), entry.frame))
+        .map(|(key, _)| key.clone())
 }
 
 /// Drops `uri` from the residency table without clearing loader-side caches,
@@ -172,16 +163,13 @@ pub(crate) fn resident_scaled(ctx: &egui::Context, file_uri: &str) -> Option<Str
 /// (for example a still `.webp` bubble texture loaded earlier), the entry is
 /// preserved so [`sweep`] continues to account for that surviving texture.
 pub(crate) fn untrack(ctx: &egui::Context, uri: &str) {
-    if let Some(registry) =
-        ctx.data(|data| data.get_temp::<Registry>(egui::Id::unique("image-cache")))
+    let registry = registry(ctx);
+    let mut entries = registry.0.lock().unwrap_or_else(|p| p.into_inner());
+    if entries
+        .get(uri)
+        .is_some_and(|entry| !entry.default_options && !entry.registered)
     {
-        let mut entries = registry.0.lock().unwrap_or_else(|p| p.into_inner());
-        if entries
-            .get(uri)
-            .is_some_and(|entry| !entry.default_options && !entry.registered)
-        {
-            entries.remove(uri);
-        }
+        entries.remove(uri);
     }
 }
 
@@ -226,9 +214,10 @@ pub fn forget(ctx: &egui::Context, uri: &str) {
 /// rest fit in the budget (48 MiB of decoded pixels).
 ///
 /// Images the current frame drew are never forgotten, so a frame that shows
-/// more than the budget holds does not reload them on the next one.
+/// more than the budget holds does not reload them on the next one. Call it
+/// once a frame, after every window has drawn.
 pub fn sweep(ctx: &egui::Context) {
-    let frame = ctx.cumulative_frame_nr();
+    let frame = crate::shared::frame(ctx);
     let stale: Vec<String> = {
         let registry = registry(ctx);
         let mut entries = registry.0.lock().unwrap_or_else(|p| p.into_inner());

@@ -21278,8 +21278,9 @@ mod tests {
     /// picker has to empty it: no sweep would run for it again.
     #[test]
     fn closing_the_picker_releases_the_gif_animations() {
-        let scope = crate::ui::picker::gif_animations();
-        let held = |ctx: &egui::Context, seed| crate::animation::resident(ctx, scope, seed);
+        let held = |ctx: &egui::Context, seed| {
+            crate::animation::resident(ctx, crate::ui::picker::gif_animations(ctx), seed)
+        };
         let mut app = app();
         let ctx = egui::Context::default();
         app.attach(&ctx);

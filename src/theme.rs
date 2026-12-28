@@ -1096,7 +1096,7 @@ pub fn mark(ui: &egui::Ui, center: egui::Pos2, diameter: f32) {
     let ctx = ui.ctx();
     let pixels = (diameter * ctx.pixels_per_point()).round().max(1.0) as usize;
     let id = egui::Id::unique(("zapfast-mark", pixels));
-    let texture = match ctx.data_mut(|data| data.get_temp::<egui::TextureHandle>(id)) {
+    let texture = match crate::shared::data(ctx, |data| data.get_temp::<egui::TextureHandle>(id)) {
         Some(texture) => texture,
         None => {
             let rgba = crate::util::app_icon_rgba(pixels);
@@ -1106,7 +1106,7 @@ pub fn mark(ui: &egui::Ui, center: egui::Pos2, diameter: f32) {
                 image,
                 egui::TextureOptions::LINEAR,
             );
-            ctx.data_mut(|data| data.insert_temp(id, texture.clone()));
+            crate::shared::data(ctx, |data| data.insert_temp(id, texture.clone()));
             texture
         }
     };

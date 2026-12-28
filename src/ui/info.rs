@@ -2704,11 +2704,7 @@ fn linked_text_inner(
     }
     let (rect, response) = ui.allocate_exact_size(size, Sense::click_and_drag());
     // Register the emoji placements so a copy restores the original sequences.
-    if let Some(rows) = ui.ctx().data(|data| {
-        data.get_temp::<std::sync::Arc<std::sync::Mutex<Vec<crate::transcript::Row>>>>(
-            egui::Id::unique("copy-rows"),
-        )
-    }) {
+    if let Some(rows) = crate::transcript::rows(ui.ctx()) {
         rows.lock()
             .unwrap_or_else(|p| p.into_inner())
             .push(crate::transcript::Row {

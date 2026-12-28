@@ -77,7 +77,8 @@ pub struct Window {
     /// How many matches the pane asks for: a page, and one more for each
     /// **Show older matches**, until the query or day changes.
     pub(super) chat_search_limit: usize,
-    /// The latest in-chat search asked for: only its answer counts.
+    /// The latest in-chat search asked for (`App::next_request`): only its
+    /// answer counts.
     pub(super) chat_search_request: u64,
     /// Whether an answer for the current query and day is still due.
     pub chat_search_pending: bool,
@@ -108,8 +109,8 @@ pub struct Window {
     /// Texture names a new listing or another chat's left out, freed on
     /// the panel's next frame though the panel stays open.
     pub(crate) info_released: Vec<String>,
-    /// The request the panel is waiting for; an earlier one's answer is
-    /// ignored.
+    /// The request the panel is waiting for (`App::next_request`); an
+    /// earlier one's answer is ignored.
     pub(super) info_media_request: u64,
     /// Whether the worker could not make the listing asked for last.
     pub info_media_failed: bool,
@@ -236,12 +237,13 @@ pub struct Window {
     /// progress and their failure have nowhere else to live.
     pub viewer_media_state: HashMap<String, MediaState>,
     /// Message bodies registered for transcript copy formatting.
-    pub copy_rows: std::sync::Arc<std::sync::Mutex<Vec<crate::transcript::Row>>>,
+    pub copy_rows: crate::transcript::Rows,
     /// Previous message-list rect used by the selection hook.
-    pub selection_view: std::sync::Arc<std::sync::Mutex<Option<egui::Rect>>>,
+    pub selection_view: crate::ui::conversation::SelectionView,
     pub gif_query: String,
     pub gif_results: Vec<Gif>,
     pub gif_next_offset: Option<usize>,
+    /// The page of results waited for (`App::next_request`).
     pub(super) gif_request: u64,
     /// GIF ids whose animated preview was requested for the current results.
     pub gif_requested: HashSet<String>,
@@ -382,6 +384,13 @@ pub struct Window {
 }
 
 impl Window {
+    /// Gives the egui plugins that serve every window what this one keeps
+    /// for them.
+    pub(super) fn attach(&self, ctx: &egui::Context) {
+        crate::transcript::keep_rows(ctx, &self.copy_rows);
+        crate::ui::conversation::keep_selection_view(ctx, &self.selection_view);
+    }
+
     /// A window on `open_chat`, with nothing typed or opened in it yet.
     pub(super) fn new(open_chat: Option<ChatId>) -> Self {
         Self {

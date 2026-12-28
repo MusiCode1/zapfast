@@ -5880,18 +5880,23 @@ fn bubble(
 /// This keeps a row under the pointer during edge scrolling. The input hook
 /// adjusts positions before egui processes them, using the previous frame's
 /// view rectangle.
+#[derive(Default)]
 pub struct SelectionLeash {
-    pub view: std::sync::Arc<std::sync::Mutex<Option<Rect>>>,
-    holding: bool,
+    /// The window whose view the pointer was pressed in and is held from.
+    holding: Option<egui::ViewportId>,
 }
 
-impl SelectionLeash {
-    pub fn new(view: std::sync::Arc<std::sync::Mutex<Option<Rect>>>) -> Self {
-        Self {
-            view,
-            holding: false,
-        }
-    }
+/// Where a window keeps the rectangle its messages were last drawn in.
+pub type SelectionView = std::sync::Arc<std::sync::Mutex<Option<Rect>>>;
+
+/// Makes `view` the rectangle that holds selections in the window being
+/// drawn.
+pub fn keep_selection_view(ctx: &egui::Context, view: &SelectionView) {
+    ctx.data_mut(|data| data.insert_temp(selection_view_id(), SelectionView::clone(view)));
+}
+
+fn selection_view_id() -> egui::Id {
+    egui::Id::unique("selection-view")
 }
 
 impl egui::plugin::Plugin for SelectionLeash {
@@ -5900,8 +5905,16 @@ impl egui::plugin::Plugin for SelectionLeash {
     }
 
     fn input_hook(&mut self, ctx: &egui::Context, input: &mut egui::RawInput) {
-        let Some(view) = *self.view.lock().unwrap_or_else(|p| p.into_inner()) else {
-            self.holding = false;
+        // egui has not turned to the window yet, so the input names it.
+        let window = input.viewport_id;
+        let mut holding = self.holding == Some(window);
+        let view = ctx
+            .data(|data| data.get_temp::<SelectionView>(selection_view_id()))
+            .and_then(|view| *view.lock().unwrap_or_else(|p| p.into_inner()));
+        let Some(view) = view else {
+            if holding {
+                self.holding = None;
+            }
             return;
         };
         // The chat list's resize handle reaches into the view from its left
@@ -5922,21 +5935,26 @@ impl egui::plugin::Plugin for SelectionLeash {
                     ..
                 } => {
                     if *pressed {
-                        self.holding = inside(pos);
+                        holding = inside(pos);
                     } else {
-                        if self.holding && !view.contains(*pos) {
+                        if holding && !view.contains(*pos) {
                             *pos = clamp_into(*pos, view);
                         }
-                        self.holding = false;
+                        holding = false;
                     }
                 }
-                egui::Event::PointerMoved(pos) if self.holding && !view.contains(*pos) => {
+                egui::Event::PointerMoved(pos) if holding && !view.contains(*pos) => {
                     *pos = clamp_into(*pos, view);
                 }
                 // Ignore PointerGone during a drag so selection continues.
-                egui::Event::PointerGone if self.holding => gone.push(index),
+                egui::Event::PointerGone if holding => gone.push(index),
                 _ => {}
             }
+        }
+        if holding {
+            self.holding = Some(window);
+        } else if self.holding == Some(window) {
+            self.holding = None;
         }
         for index in gone.into_iter().rev() {
             input.events.remove(index);
@@ -16107,12 +16125,12 @@ END:VCARD"
         ctx.enable_accesskit();
         crate::theme::install(&ctx);
         let text = "Meet me at noon today";
-        ctx.add_plugin(crate::transcript::CopyAnnotator {
-            rows: std::sync::Arc::new(std::sync::Mutex::new(vec![crate::transcript::Row {
-                body: text.to_owned(),
-                ..Default::default()
-            }])),
-        });
+        ctx.add_plugin(crate::transcript::CopyAnnotator);
+        let row = crate::transcript::Row {
+            body: text.to_owned(),
+            ..Default::default()
+        };
+        crate::transcript::keep_rows(&ctx, &std::sync::Arc::new(std::sync::Mutex::new(vec![row])));
         let msg = message(Content::text(text));
         run_bubble(&ctx, &msg, Vec::new());
         let body = ctx
@@ -16163,17 +16181,15 @@ END:VCARD"
         ctx.enable_accesskit();
         crate::theme::install(&ctx);
         let texts = ["Meet me at noon today", "Lunch is on me today"];
-        ctx.add_plugin(crate::transcript::CopyAnnotator {
-            rows: std::sync::Arc::new(std::sync::Mutex::new(
-                texts
-                    .iter()
-                    .map(|text| crate::transcript::Row {
-                        body: (*text).to_owned(),
-                        ..Default::default()
-                    })
-                    .collect(),
-            )),
-        });
+        ctx.add_plugin(crate::transcript::CopyAnnotator);
+        let rows: Vec<_> = texts
+            .iter()
+            .map(|text| crate::transcript::Row {
+                body: (*text).to_owned(),
+                ..Default::default()
+            })
+            .collect();
+        crate::transcript::keep_rows(&ctx, &std::sync::Arc::new(std::sync::Mutex::new(rows)));
         let [mut first, mut second] = texts.map(|text| message(Content::text(text)));
         first.id = "first".into();
         second.id = "second".into();

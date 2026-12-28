@@ -18,25 +18,27 @@
 /// The egui plugin that drops empty preedits outside a composition.
 #[derive(Default)]
 pub struct ImeEcho {
-    composing: bool,
+    /// The windows with a composition.
+    composing: egui::viewport::ViewportIdSet,
 }
 
 impl ImeEcho {
-    /// Whether `event` reaches egui, following the composition as it goes.
-    fn keep(&mut self, event: &egui::Event) -> bool {
+    /// Whether an `event` of `window` reaches egui, following the window's
+    /// composition as it goes.
+    fn keep(&mut self, window: egui::ViewportId, event: &egui::Event) -> bool {
         let egui::Event::Ime(ime) = event else {
             return true;
         };
         match ime {
             egui::ImeEvent::Preedit { text, .. } if text.is_empty() => {
-                std::mem::replace(&mut self.composing, false)
+                self.composing.remove(&window)
             }
             egui::ImeEvent::Preedit { .. } => {
-                self.composing = true;
+                self.composing.insert(window);
                 true
             }
             egui::ImeEvent::Commit(_) => {
-                self.composing = false;
+                self.composing.remove(&window);
                 true
             }
             _ => true,
@@ -50,10 +52,12 @@ impl egui::plugin::Plugin for ImeEcho {
     }
 
     fn input_hook(&mut self, _ctx: &egui::Context, input: &mut egui::RawInput) {
+        // egui has not turned to the window yet, so the input names it.
+        let window = input.viewport_id;
         if !input.focused {
-            self.composing = false;
+            self.composing.remove(&window);
         }
-        input.events.retain(|event| self.keep(event));
+        input.events.retain(|event| self.keep(window, event));
     }
 }
 
@@ -76,20 +80,29 @@ mod tests {
     fn idle_empty_preedits_are_dropped_and_compositions_pass() {
         let mut echo = ImeEcho::default();
         // The input method's answer to each cursor rectangle.
-        assert!(!echo.keep(&preedit("")));
-        assert!(!echo.keep(&preedit("")));
+        assert!(!echo.keep(egui::ViewportId::ROOT, &preedit("")));
+        assert!(!echo.keep(egui::ViewportId::ROOT, &preedit("")));
         // A composition, cleared and committed as winit reports it.
-        assert!(echo.keep(&preedit("ni")));
-        assert!(echo.keep(&preedit("nih")));
-        assert!(echo.keep(&preedit("")));
-        assert!(echo.keep(&commit("你")));
-        assert!(!echo.keep(&preedit("")));
+        assert!(echo.keep(egui::ViewportId::ROOT, &preedit("ni")));
+        assert!(echo.keep(egui::ViewportId::ROOT, &preedit("nih")));
+        assert!(echo.keep(egui::ViewportId::ROOT, &preedit("")));
+        assert!(echo.keep(egui::ViewportId::ROOT, &commit("你")));
+        assert!(!echo.keep(egui::ViewportId::ROOT, &preedit("")));
         // A composition cleared without a commit (Backspace over it).
-        assert!(echo.keep(&preedit("a")));
-        assert!(echo.keep(&preedit("")));
-        assert!(!echo.keep(&preedit("")));
+        assert!(echo.keep(egui::ViewportId::ROOT, &preedit("a")));
+        assert!(echo.keep(egui::ViewportId::ROOT, &preedit("")));
+        assert!(!echo.keep(egui::ViewportId::ROOT, &preedit("")));
         let key = egui::Event::Text("x".into());
-        assert!(echo.keep(&key));
+        assert!(echo.keep(egui::ViewportId::ROOT, &key));
+    }
+
+    #[test]
+    fn a_composition_in_one_window_lets_no_echo_into_another() {
+        let mut echo = ImeEcho::default();
+        let other = egui::ViewportId::from_hash_of("other");
+        assert!(echo.keep(egui::ViewportId::ROOT, &preedit("ni")));
+        assert!(!echo.keep(other, &preedit("")));
+        assert!(echo.keep(egui::ViewportId::ROOT, &preedit("")));
     }
 
     /// A frame whose only event is the echo leaves egui with no events, so

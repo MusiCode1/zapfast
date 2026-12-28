@@ -134,7 +134,7 @@ struct Cache {
 const CACHE_ENTRIES: usize = 2048;
 
 fn cache(ctx: &egui::Context) -> Arc<std::sync::Mutex<Cache>> {
-    ctx.data_mut(|data| {
+    crate::shared::data(ctx, |data| {
         data.get_temp_mut_or_default::<Arc<std::sync::Mutex<Cache>>>(egui::Id::unique(
             "zapfast-markup-cache",
         ))
@@ -172,7 +172,7 @@ fn cache_key(ui: &egui::Ui, text: &str, mentions: &[Mention], style: &Style) -> 
 
 fn prepared(ui: &egui::Ui, text: &str, mentions: &[Mention], style: &Style) -> Arc<Prepared> {
     let key = cache_key(ui, text, mentions, style);
-    let frame = ui.ctx().cumulative_frame_nr();
+    let frame = crate::shared::frame(ui.ctx());
     let cache = cache(ui.ctx());
     if let Some((prepared, used)) = cache
         .lock()

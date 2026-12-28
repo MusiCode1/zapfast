@@ -104,7 +104,7 @@ fn cache(ctx: &egui::Context) -> Cache {
 }
 
 fn cache_for(ctx: &egui::Context, scope: egui::Id) -> Cache {
-    ctx.data_mut(|data| {
+    crate::shared::data(ctx, |data| {
         data.get_temp_mut_or_default::<Cache>(egui::Id::unique(("animations", scope)))
             .clone()
     })
@@ -116,7 +116,7 @@ fn inbox(ctx: &egui::Context) -> Inbox {
 }
 
 fn inbox_for(ctx: &egui::Context, scope: egui::Id) -> Inbox {
-    ctx.data_mut(|data| {
+    crate::shared::data(ctx, |data| {
         data.get_temp_mut_or_default::<Inbox>(egui::Id::unique(("animation-inbox", scope)))
             .clone()
     })
@@ -271,7 +271,7 @@ fn frame_inner(
     }
     match animations.entries.get_mut(path) {
         Some(Entry::Ready(playing)) => {
-            let pass = ctx.cumulative_frame_nr();
+            let pass = crate::shared::frame(ctx);
             if !animate {
                 if playing.played_in + 1 < pass {
                     playing.animating = false;

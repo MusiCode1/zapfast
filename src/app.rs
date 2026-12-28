@@ -885,6 +885,8 @@ pub struct App {
     pub hide_intent: bool,
     /// Whether a headless app should create a window.
     pub wants_show: bool,
+    /// The last number [`Self::next_request`] gave.
+    last_request: u64,
     /// Whether the shell should bring the window forward through Win32 this
     /// frame (Windows only): winit's focus presses a synthetic Alt, which
     /// reaches other apps' global hotkeys as Right Alt.
@@ -1778,6 +1780,7 @@ impl App {
             window_hidden: false,
             hide_intent: false,
             wants_show: false,
+            last_request: 0,
             raise_window: false,
             tray_wait: None,
             tray_clicked: None,
@@ -2124,7 +2127,7 @@ impl App {
     fn clear_account_ui(&mut self) {
         self.invalidate_composer_undo();
         self.window.picture_reopen = None;
-        self.window.gif_request = self.window.gif_request.wrapping_add(1);
+        self.window.gif_request = self.next_request();
         self.window.gif_query.clear();
         self.window.gif_results.clear();
         self.window.gif_next_offset = None;
@@ -3105,21 +3108,12 @@ impl App {
         self.pending_maximize = (!cfg!(target_os = "macos") && self.settings.window_maximized)
             .then(|| PendingMaximize::new(Instant::now()));
         // Register transcript copy formatting once per egui context.
-        ctx.add_plugin(crate::transcript::CopyAnnotator {
-            rows: std::sync::Arc::clone(&self.window.copy_rows),
-        });
-        ctx.data_mut(|data| {
-            data.insert_temp(
-                egui::Id::unique("copy-rows"),
-                std::sync::Arc::clone(&self.window.copy_rows),
-            );
-        });
+        ctx.add_plugin(crate::transcript::CopyAnnotator);
+        self.window.attach(ctx);
         // Stops the input method's empty preedits echoing every frame while
         // a field has focus on Wayland (#1153).
         ctx.add_plugin(crate::ime::ImeEcho::default());
-        ctx.add_plugin(crate::ui::conversation::SelectionLeash::new(
-            std::sync::Arc::clone(&self.window.selection_view),
-        ));
+        ctx.add_plugin(crate::ui::conversation::SelectionLeash::default());
         // Colour emoji in labels, menus, tooltips and text fields; message
         // bodies paint their own over placeholders, which it leaves alone.
         ctx.add_plugin(crate::emoji::plugin());
@@ -6988,7 +6982,7 @@ impl App {
     fn reset_info_media(&mut self) {
         self.window.info_media = None;
         self.window.info_released.append(&mut self.window.info_uris);
-        self.window.info_media_request += 1;
+        self.window.info_media_request = self.next_request();
         self.window.info_media_pending = false;
         self.window.info_media_stale = false;
         self.window.info_media_failed = false;
@@ -7064,14 +7058,12 @@ impl App {
         if !self.info_media_allowed() {
             return;
         }
-        if let Some(info) = &self.window.info {
-            self.window.info_media_request += 1;
+        if let Some(chat) = self.window.info.as_ref().map(|info| info.chat.clone()) {
+            let request = self.next_request();
+            self.window.info_media_request = request;
             self.window.info_media_pending = true;
             self.window.info_media_failed = false;
-            self.backend.send(Command::ListChatShared {
-                chat: info.chat.clone(),
-                request: self.window.info_media_request,
-            });
+            self.backend.send(Command::ListChatShared { chat, request });
         }
     }
 
@@ -7209,7 +7201,7 @@ impl App {
 
     /// Asks for the open chat's matches, for the query and day in force.
     fn send_chat_search(&mut self) {
-        self.window.chat_search_request += 1;
+        self.window.chat_search_request = self.next_request();
         let query = self.window.chat_search.trim().to_owned();
         let (from, until) = self.chat_search_range();
         let Some(chat) = self
@@ -8969,7 +8961,7 @@ impl App {
             match pending.step(maximized, ctx.cumulative_frame_nr() > 0, Instant::now()) {
                 MaximizeStep::Done => self.pending_maximize = None,
                 MaximizeStep::Ask => {
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(true));
+                    ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Maximized(true));
                     ctx.request_repaint_after(PendingMaximize::RETRY);
                     return;
                 }
@@ -12054,7 +12046,7 @@ impl App {
                     // the shell opens the next one at once.
                     if cfg!(any(windows, target_os = "linux")) && !self.window_hidden {
                         self.reopen = true;
-                        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                        ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Close);
                     }
                 }
             }
@@ -12501,7 +12493,7 @@ impl App {
             }
             Action::Quit => {
                 self.quit_requested = true;
-                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Close);
             }
             Action::ShowWindow => {
                 // A clicked notification's token goes to the window made for
@@ -12522,7 +12514,7 @@ impl App {
                     // fresh one at once: the compositor raises a new toplevel,
                     // and a notification click lands on a visible window.
                     self.reopen = true;
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                    ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Close);
                 } else if cfg!(windows) {
                     self.window_activation.take();
                     // winit's Windows focus presses and releases a synthetic
@@ -12536,14 +12528,14 @@ impl App {
                     self.window_activation.take();
                     // Focus alone leaves a minimized window where it is on
                     // Windows, so restore it first.
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+                    ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Minimized(false));
+                    ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Focus);
                 }
             }
             Action::HideWindow => {
                 if self.tray_shown() {
                     self.hide_intent = true;
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                    ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Close);
                 }
             }
             // Route through the configured window-close behavior.
@@ -14333,7 +14325,7 @@ impl App {
         );
         if wanted != transparent && !self.reopen && !self.window_hidden {
             self.reopen = true;
-            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Close);
         }
     }
 
@@ -14342,7 +14334,7 @@ impl App {
         let ctx = &ctx;
         // Some window managers leave a new window behind the last app (#755).
         if std::mem::take(&mut self.wants_focus) {
-            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+            ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Focus);
         }
         self.settle_pending_reply();
         self.window
@@ -14444,9 +14436,9 @@ impl App {
         self.theme_transition.paint(ctx);
         // Release the image caches of everything that scrolled away, and the
         // frames of animations that stopped.
+        crate::animation::sweep_scope(ctx, crate::ui::picker::gif_animations(ctx));
         crate::image_cache::sweep(ctx);
         crate::animation::sweep(ctx);
-        crate::animation::sweep_scope(ctx, crate::ui::picker::gif_animations());
         // Only fading info toasts animate. Errors wait for the reader.
         if self
             .window
@@ -14458,8 +14450,15 @@ impl App {
         }
     }
 
+    /// A number for an answer some window waits for. No two windows wait for
+    /// the same one.
+    fn next_request(&mut self) -> u64 {
+        self.last_request += 1;
+        self.last_request
+    }
+
     fn request_gif_page(&mut self, offset: usize) {
-        self.window.gif_request = self.window.gif_request.wrapping_add(1);
+        self.window.gif_request = self.next_request();
         self.window.gif_pending = true;
         self.window.gif_error = None;
         self.window.gif_key = self.settings.effective_giphy_key();
@@ -31712,7 +31711,8 @@ mod tests {
         assert_eq!(asked(), [("engine".to_owned(), CHAT_SEARCH_PAGE)]);
         app.apply(Action::MoreChatHits, &ctx);
         assert!(asked().is_empty(), "the first answer is still on its way");
-        answer(&mut app, 1, &["m3", "m2"], true);
+        let first = app.window.chat_search_request;
+        answer(&mut app, first, &["m3", "m2"], true);
         app.window.chat_search_selected = Some(1);
         app.apply(Action::MoreChatHits, &ctx);
         assert_eq!(asked(), [("engine".to_owned(), 2 * CHAT_SEARCH_PAGE)]);
@@ -31722,7 +31722,8 @@ mod tests {
             "the list stays meanwhile"
         );
         // Older matches that could not be read can be asked for again.
-        app.apply_backend_event(Event::ChatSearchFailed(2), true);
+        let failed = app.window.chat_search_request;
+        app.apply_backend_event(Event::ChatSearchFailed(failed), true);
         assert_eq!(
             app.window.chat_search_hits.len(),
             2,
@@ -31731,7 +31732,8 @@ mod tests {
         app.apply(Action::MoreChatHits, &ctx);
         assert_eq!(asked(), [("engine".to_owned(), 2 * CHAT_SEARCH_PAGE)]);
         // A message that arrived meanwhile moves the rows down by one.
-        answer(&mut app, 3, &["m4", "m3", "m2", "m1"], false);
+        let older = app.window.chat_search_request;
+        answer(&mut app, older, &["m4", "m3", "m2", "m1"], false);
         assert_eq!(app.window.chat_search_hits.len(), 4);
         assert_eq!(
             app.window.chat_search_selected,
@@ -31747,12 +31749,13 @@ mod tests {
         // late: the list has started over, and only its own answer counts.
         app.apply(Action::ChatSearch("engine".into()), &ctx);
         assert_eq!(asked(), [("engine".to_owned(), CHAT_SEARCH_PAGE)]);
-        answer(&mut app, 1, &["late"], true);
-        answer(&mut app, 3, &["late"], true);
-        app.apply_backend_event(Event::ChatSearchFailed(3), true);
+        answer(&mut app, first, &["late"], true);
+        answer(&mut app, older, &["late"], true);
+        app.apply_backend_event(Event::ChatSearchFailed(older), true);
         app.apply(Action::MoreChatHits, &ctx);
         assert!(asked().is_empty(), "its own answer is still on its way");
-        answer(&mut app, 5, &["m4", "m3"], true);
+        let current = app.window.chat_search_request;
+        answer(&mut app, current, &["m4", "m3"], true);
         assert_eq!(app.window.chat_search_hits.len(), 2);
         assert!(!app.window.chat_search_pending);
     }

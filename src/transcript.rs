@@ -4,18 +4,38 @@
 //! Each frame registers its message bodies and headers. The output hook adds
 //! those headers when a selection spans multiple messages.
 
-/// Rewrites copied message text in `output_hook`, after egui's selection hook.
-pub struct CopyAnnotator {
-    /// Message bodies drawn during the frame, in order.
-    pub rows: std::sync::Arc<std::sync::Mutex<Vec<Row>>>,
+use std::sync::{Arc, Mutex};
+
+/// Message bodies one window drew during the frame, in order.
+pub type Rows = Arc<Mutex<Vec<Row>>>;
+
+/// Makes `rows` the list that the window being drawn registers its message
+/// bodies in.
+pub fn keep_rows(ctx: &egui::Context, rows: &Rows) {
+    ctx.data_mut(|data| data.insert_temp(rows_id(), Arc::clone(rows)));
 }
+
+/// The list given to [`keep_rows`], if this window has one.
+pub(crate) fn rows(ctx: &egui::Context) -> Option<Rows> {
+    ctx.data(|data| data.get_temp(rows_id()))
+}
+
+fn rows_id() -> egui::Id {
+    egui::Id::unique("copy-rows")
+}
+
+/// Rewrites copied message text in `output_hook`, after egui's selection hook.
+pub struct CopyAnnotator;
 
 impl egui::plugin::Plugin for CopyAnnotator {
     fn debug_name(&self) -> &'static str {
         "zapfast-transcript"
     }
 
-    fn output_hook(&mut self, ctx: &egui::Context, output: &mut egui::FullOutput) {
+    /// Reads the press here, not in `output_hook`: by then egui has gone back
+    /// from a second window to the one it is drawn inside, and to its input.
+    fn on_end_pass(&mut self, ui: &mut egui::Ui) {
+        let ctx = ui.ctx();
         // A right-click also ends egui's selection, but its menu copies what
         // was selected until then. Any other press, or Escape, forgets it.
         let (ended, extends) = ctx.input(|input| {
@@ -45,7 +65,13 @@ impl egui::plugin::Plugin for CopyAnnotator {
                 }
             });
         }
-        let rows = self.rows.lock().unwrap_or_else(|p| p.into_inner());
+    }
+
+    fn output_hook(&mut self, ctx: &egui::Context, output: &mut egui::FullOutput) {
+        let Some(rows) = rows(ctx) else {
+            return;
+        };
+        let rows = rows.lock().unwrap_or_else(|p| p.into_inner());
         if rows.is_empty() {
             return;
         }
