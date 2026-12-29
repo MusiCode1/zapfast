@@ -1,0 +1,24 @@
+diff --git a/src/backend/worker.rs b/src/backend/worker.rs
+index 4236afa..388acc7 100644
+--- a/src/backend/worker.rs
++++ b/src/backend/worker.rs
+@@ -1156,13 +1156,16 @@ fn registered_number(typed: &str, jid: &Jid, pn_jid: Option<&Jid>) -> String {
+ }
+ 
+ /// The device name shown in WhatsApp's Linked Devices list, with the
+-/// hostname appended so multiple machines can be told apart (#210).
++/// hostname appended so multiple machines can be told apart (#210). This
++/// build has a name of its own, so the phone tells it apart from an official
++/// ZapFast on the same machine. WhatsApp reads the name when pairing, so a
++/// copy linked before keeps the one it had.
+ fn device_name() -> String {
+     let host = crate::util::hostname();
+     if host.is_empty() {
+-        "ZapFast".to_owned()
++        "ZapFast Plus".to_owned()
+     } else {
+-        format!("ZapFast ({host})")
++        format!("ZapFast Plus ({host})")
+     }
+ }
+ 
