@@ -53,9 +53,14 @@ jobs:
           set -euo pipefail
           python .github/chat-windows/trace.py
           if [ '${{ matrix.eframe }}' = fixed ]; then bash .github/chat-windows/eframe.sh; fi
+      # Not in bash: OpenSSL's build needs the runner's own Perl, not Git's.
+      - if: steps.made.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
           cargo build --features demo --config profile.dev.debug=false --config profile.dev.opt-level=1
-          mkdir -p out
-          cp target/debug/zapfast.exe out/
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          New-Item -ItemType Directory -Force out | Out-Null
+          Copy-Item target/debug/zapfast.exe out/
       - uses: actions/upload-artifact@v7
         with:
           name: zapfast-win-${{ matrix.eframe }}
@@ -64,7 +69,6 @@ jobs:
   desk:
     name: desk (${{ matrix.eframe }}, ${{ matrix.page }})
     needs: build
-    if: ${{ !cancelled() }}
     runs-on: windows-latest
     timeout-minutes: 15
     strategy:
