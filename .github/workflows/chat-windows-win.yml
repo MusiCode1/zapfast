@@ -1,0 +1,114 @@
+# Runs the chat-windows work branch of this fork on a Windows desktop, with the
+# pinned eframe and with the fix prepared for it. Never part of the pull
+# request.
+name: Chat windows on Windows
+
+on:
+  push:
+    branches: [work/chat-windows]
+    paths: [".github/chat-windows-win.py", ".github/workflows/chat-windows-win.yml"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: chat-windows-win-${{ github.sha }}
+
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  PYTHONUTF8: 1
+
+jobs:
+  build:
+    name: build (${{ matrix.eframe }})
+    runs-on: windows-latest
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        eframe: [pinned, fixed]
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      # The program is kept by what it is made from, so that a change to the
+      # test alone runs at once.
+      - uses: actions/cache@v5
+        id: made
+        with:
+          path: out
+          key: chat-windows-win-${{ matrix.eframe }}-${{ hashFiles('src/**', 'assets/**', 'build.rs', 'Cargo.lock', 'Cargo.toml', '.github/chat-windows/trace.py', '.github/chat-windows/eframe.*') }}
+      - if: steps.made.outputs.cache-hit != 'true'
+        uses: dtolnay/rust-toolchain@stable
+      - if: steps.made.outputs.cache-hit != 'true'
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: chat-windows-win-${{ matrix.eframe }}
+          cache-on-failure: true
+      - if: steps.made.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          python .github/chat-windows/trace.py
+          if [ '${{ matrix.eframe }}' = fixed ]; then bash .github/chat-windows/eframe.sh; fi
+          cargo build --features demo --config profile.dev.debug=false --config profile.dev.opt-level=1
+          mkdir -p out
+          cp target/debug/zapfast.exe out/
+      - uses: actions/upload-artifact@v7
+        with:
+          name: zapfast-win-${{ matrix.eframe }}
+          path: out/zapfast.exe
+
+  desk:
+    name: desk (${{ matrix.eframe }}, ${{ matrix.page }})
+    needs: build
+    if: ${{ !cancelled() }}
+    runs-on: windows-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        eframe: [pinned, fixed]
+        page: ["chat-windows"]
+        look: [""]
+        include:
+          - { eframe: pinned, page: "messages,chat-windows", look: look }
+          - { eframe: pinned, page: "messages-light,chat-windows", look: look }
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v7
+        with:
+          name: zapfast-win-${{ matrix.eframe }}
+          path: app
+      # The runner has no graphics driver, and Windows itself draws only
+      # OpenGL 1.1. Mesa's goes beside the program, which finds it first.
+      - name: OpenGL in software
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -sSfLo mesa.7z https://github.com/pal1000/mesa-dist-win/releases/download/26.3.3/mesa3d-26.3.3-release-msvc.7z
+          echo '13e1eac06eae95235d9fc539479e76249aae620073db2a9f3724c25a4d92f48c *mesa.7z' | sha256sum -c
+          7z e -y -oapp mesa.7z x64/opengl32.dll x64/libgallium_wgl.dll > /dev/null
+          ls -l app
+      - shell: pwsh
+        run: |
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          Get-CimInstance Win32_OperatingSystem | Select-Object Caption, BuildNumber
+          $env:GALLIUM_DRIVER = 'llvmpipe'
+          python .github/chat-windows-win.py app/zapfast.exe desk '${{ matrix.page }}' '${{ matrix.look }}' | Tee-Object result.txt
+          $code = $LASTEXITCODE
+          Move-Item result.txt desk/
+          exit $code
+      - id: name
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: echo "name=win-${{ matrix.eframe }}-$(echo '${{ matrix.page }}' | tr -c 'a-z-\n' -)" >> "$GITHUB_OUTPUT"
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ steps.name.outputs.name }}
+          path: desk

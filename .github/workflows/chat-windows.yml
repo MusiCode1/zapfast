@@ -5,6 +5,7 @@ name: Chat windows
 on:
   push:
     branches: [work/chat-windows]
+    paths-ignore: [".github/chat-windows-win.py", ".github/workflows/chat-windows-win.yml"]
   workflow_dispatch:
 
 permissions:
