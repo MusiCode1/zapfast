@@ -408,3 +408,5 @@ finally:
     text = (DESK / "app.log").read_text(errors="replace")
     rest = [l for l in text.splitlines() if not l.startswith("TRACE ")]
     print("\n".join(["", "the app's own log", *rest[-60:]]))
+lost = text.count("Failed to find texture")
+print(f"\npictures missing when they were painted: {lost}")

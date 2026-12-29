@@ -54,3 +54,5 @@ export -f inside
 export here desk binary
 dbus-run-session -- bash -c inside 2>&1 | tee "$DESK/result.txt"
 tail -40 "$DESK"/server.log
+# The test's last line, so this also fails when it did not get that far.
+grep -q 'when they were painted: 0$' "$DESK/result.txt"
