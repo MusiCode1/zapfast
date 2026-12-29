@@ -24,7 +24,6 @@ DESK = pathlib.Path(sys.argv[2]).resolve()
 PAGE = sys.argv[3] if len(sys.argv) > 3 else "chat-windows"
 LOOK = "look" in sys.argv[4:]
 MAIN, ONE, TWO = "ZapFast", "Grace Hopper", "Family"
-# "Open in new window", from where the chat was clicked.
 # How far above the bottom edge the first entry of a chat's menu is. The menu is
 # taller than the room below the chat, so it ends at that edge.
 FIRST_ENTRY = 527
@@ -397,13 +396,13 @@ def tray():
 
 
 def composer(window):
-    """The pixels inside the composer, right of where its placeholder ends and
-    clear of its edge, which changes with the focus."""
+    """The pixels of the composer's last line, clear of its edge, which changes
+    with the focus. Any text also takes the place of the placeholder."""
     width, height, data = picture_of(window)
     return [
         data[(y * width + x) * 4 : (y * width + x) * 4 + 3]
         for y in range(height - 85, height - 61)
-        for x in range(200, width - 70)
+        for x in range(90, width - 70)
     ]
 
 
