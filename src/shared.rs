@@ -5,7 +5,11 @@
 //! texture and the count of what the image cache holds are the same for every
 //! window, and other threads ask for them too, so they are kept here instead.
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+
 use egui::ViewportId;
+use egui::load::{DefaultTextureLoader, SizeHint, TextureLoadResult, TextureLoader};
 use egui::util::IdTypeMap;
 
 /// Kept as a plugin, which egui has one of per context.
@@ -30,12 +34,74 @@ pub fn frame(ctx: &egui::Context) -> u64 {
     ctx.cumulative_frame_nr_for(ViewportId::ROOT)
 }
 
-/// Has every window's icons kept until [`sweep`]. Call it once per context.
-pub fn install(_ctx: &egui::Context) {}
+/// egui's own texture loader, told that a frame has ended once every window has
+/// drawn, not after each of them.
+///
+/// egui has a texture for every size an `.svg` is drawn at. After each pass of a
+/// window it frees the sizes not drawn lately, going by how many passes that one
+/// window has had. A chat's window that had more of them than the main one
+/// therefore freed the icons the main window had just drawn, before they were
+/// painted.
+#[derive(Default)]
+struct Textures {
+    egui: DefaultTextureLoader,
+    frames: AtomicU64,
+}
 
-/// Lets go of the icon sizes no window drew. Call it once a frame, after every
-/// window has drawn.
-pub fn sweep(_ctx: &egui::Context) {}
+impl Textures {
+    const ID: &'static str = concat!(module_path!(), "::Textures");
+}
+
+/// Without `end_pass`, whose part [`sweep`] takes.
+impl TextureLoader for Textures {
+    fn id(&self) -> &str {
+        Self::ID
+    }
+
+    fn load(
+        &self,
+        ctx: &egui::Context,
+        uri: &str,
+        options: egui::TextureOptions,
+        size: SizeHint,
+    ) -> TextureLoadResult {
+        self.egui.load(ctx, uri, options, size)
+    }
+
+    fn forget(&self, uri: &str) {
+        self.egui.forget(uri);
+    }
+
+    fn forget_all(&self) {
+        self.egui.forget_all();
+    }
+
+    fn byte_size(&self) -> usize {
+        self.egui.byte_size()
+    }
+}
+
+fn textures() -> egui::Id {
+    egui::Id::unique("textures")
+}
+
+/// Has the windows of `ctx` share their textures until [`sweep`].
+pub fn install(ctx: &egui::Context) {
+    if !ctx.is_loader_installed(Textures::ID) {
+        let loader = Arc::new(Textures::default());
+        data(ctx, |data| data.insert_temp(textures(), loader.clone()));
+        ctx.add_texture_loader(loader);
+    }
+}
+
+/// Frees the sizes of an `.svg` that no window drew. Call it once a frame, after
+/// every window has drawn.
+pub fn sweep(ctx: &egui::Context) {
+    if let Some(loader) = data(ctx, |data| data.get_temp::<Arc<Textures>>(textures())) {
+        let frame = loader.frames.fetch_add(1, Ordering::Relaxed) + 1;
+        loader.egui.end_pass(frame);
+    }
+}
 
 /// Draws every window but the main one headless, the way eframe draws them:
 /// inside the main window's frame, each with the input `input` gives it.

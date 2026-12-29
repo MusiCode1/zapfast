@@ -14523,10 +14523,11 @@ impl App {
             self.theme_transition.paint(ctx);
         }
         self.show_chat_windows(ui);
-        // Release the image caches of everything that scrolled away, and the
-        // frames of animations that stopped. After every window: they share
-        // the caches.
+        // Release the image caches of everything that scrolled away, the icon
+        // sizes no longer drawn, and the frames of animations that stopped.
+        // After every window: they share the caches.
         crate::image_cache::sweep(ctx);
+        crate::shared::sweep(ctx);
         crate::animation::sweep(ctx);
     }
 

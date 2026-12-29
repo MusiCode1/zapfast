@@ -25,7 +25,9 @@ PAGE = sys.argv[3] if len(sys.argv) > 3 else "chat-windows"
 LOOK = "look" in sys.argv[4:]
 MAIN, ONE, TWO = "ZapFast", "Grace Hopper", "Family"
 # "Open in new window", from where the chat was clicked.
-MENU = (60, 24)
+# How far above the bottom edge the first entry of a chat's menu is. The menu is
+# taller than the room below the chat, so it ends at that edge.
+FIRST_ENTRY = 527
 
 user32 = ctypes.WinDLL("user32", use_last_error=True)
 gdi32 = ctypes.WinDLL("gdi32", use_last_error=True)
@@ -151,14 +153,20 @@ def press(*codes):
     send(*[key(c) for c in codes], *[key(c, flags=2) for c in reversed(codes)])
 
 
-def click(x, y, right=False):
+def click(x, y, right=False, held=None):
     user32.SetCursorPos(int(x), int(y))
     time.sleep(0.3)
+    if held:
+        send(key(held))
+        time.sleep(0.1)
     for flags in (8, 16) if right else (2, 4):
         event = INPUT(type=0)
         event.mi = MOUSEINPUT(0, 0, 0, flags, 0, 0)
         send(event)
         time.sleep(0.05)
+    if held:
+        time.sleep(0.2)
+        send(key(held, flags=2))
 
 
 def text_of(function, hwnd):
@@ -399,8 +407,9 @@ def composer(window):
     ]
 
 
-def typed(title, text, using=None):
-    """Types into the window, and tells whether its composer shows more."""
+def typed(title, text, name, using=None):
+    """Types into the window, tells whether its composer shows more, and empties
+    it again: a draft would move the chat up the list."""
     act(title, "front")
     window = find(title)
     x, y, width, height = window["at"]
@@ -413,6 +422,12 @@ def typed(title, text, using=None):
     time.sleep(1)
     changed = sum(a != b for a, b in zip(before, composer(find(title))))
     check(f"{title} shows {text!r}", changed > 150, f"{changed} pixels, {took:.1f}s")
+    shot(name)
+    press(0x11, 0x41)
+    press(0x08)
+    time.sleep(0.6)
+    left = sum(a != b for a, b in zip(before, composer(find(title))))
+    check("and is empty again", left < 150, f"{left} pixels")
 
 
 def german_at(_):
@@ -436,10 +451,16 @@ def type_scan(scan, held=()):
     time.sleep(0.2)
 
 
-def row(title, right=False):
+def row(title, **how):
     """Clicks a chat in the main window's list."""
     x, y = find(MAIN)["at"][:2]
-    click(x + 210, y + {ONE: 356, TWO: 560}[title], right)
+    click(x + 210, y + {ONE: 356, TWO: 560}[title], **how)
+
+
+def opened(title, how):
+    phase(f"{title} opened {how}")
+    check(f"{title} has a window", bool(find(title)))
+    check("in front", (find(title) or {}).get("front"))
 
 
 def open_from_menu(title):
@@ -447,11 +468,15 @@ def open_from_menu(title):
     row(title, right=True)
     time.sleep(1)
     shot(f"menu of {title}")
-    x, y = find(MAIN)["at"][:2]
-    click(x + 210 + MENU[0], y + {ONE: 356, TWO: 560}[title] + MENU[1])
-    phase(f"{title} opened from the menu")
-    check(f"{title} has a window", bool(find(title)))
-    check("in front", (find(title) or {}).get("front"))
+    x, y, _, height = find(MAIN)["at"]
+    click(x + 270, y + height - FIRST_ENTRY)
+    opened(title, "from the menu")
+
+
+def open_with_ctrl(title):
+    act(MAIN, "front")
+    row(title, held=0x11)
+    opened(title, "with Ctrl")
 
 
 def resize(width, height):
@@ -507,15 +532,13 @@ def steps():
     check("chats draw", min(chats(rates), default=0) >= 1)
     slow = chats(busy("a busy chat with main minimized"))
     check("busy chats draw as before", min(slow, default=0) >= 0.7 * min(fast), str(slow))
-    typed(ONE, "Typed while the main window is minimized, and שלום")
-    phase("typed with main minimized")
+    typed(ONE, "Main is minimized, and שלום", "typed with main minimized")
+    typed(ONE, "A longer text, which goes on until it takes " + "another line " * 9, "typed lines")
     act(MAIN, "restore")
     phase("main restored")
-    typed(TWO, "Typed with all of them open")
-    phase("typed with all open")
-    typed(MAIN, "Typed in the main window")
-    typed(TWO, "@ @", german_at)
-    phase("an at sign on a German keyboard")
+    typed(TWO, "Typed with all of them open", "typed with all open")
+    typed(MAIN, "Typed in the main window", "typed in main")
+    typed(TWO, "@ @", "an at sign on a German keyboard", german_at)
 
     before = find(TWO)["at"]
     act(TWO, "maximize")
@@ -532,7 +555,7 @@ def steps():
     check("chats draw", min(chats(rates), default=0) >= 1)
     slow = chats(busy("a busy chat with main closed"))
     check("busy chats draw as before", min(slow, default=0) >= 0.7 * min(fast), str(slow))
-    typed(ONE, " and closed")
+    typed(ONE, "The main window is closed", "typed with main closed")
     act(ONE, "minimize")
     rates = phase("first chat minimized without main")
     check("the other draws", max(chats(rates), default=0) >= 1)
@@ -578,7 +601,7 @@ def steps():
     row(ONE)
     phase("its chat clicked in the main window")
     check("its window comes forward", (find(ONE) or {}).get("front"))
-    open_from_menu(TWO)
+    open_with_ctrl(TWO)
 
     # Small, so that drawing without a graphics card is not what limits them.
     resize(420, 420)
@@ -616,7 +639,9 @@ finally:
     app.terminate()
     app.wait(20)
     text = (DESK / "app.log").read_text(errors="replace")
+    lost = text.count("Failed to find texture")
+    check("every picture was there to paint", not lost, f"{lost} missing")
     rest = [line for line in text.splitlines() if not line.startswith("TRACE ")]
-    print("\n".join(["", "the app's own log", *rest[-60:]]))
+    print("\n".join(["", "the app's own log", *rest[:20], "...", *rest[-20:]]))
     print(f"\n{len(failed)} failed", *failed, sep="\n  - ")
 sys.exit(bool(failed))

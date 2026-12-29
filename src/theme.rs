@@ -667,6 +667,7 @@ pub fn install(ctx: &egui::Context) {
     // thumbnail or photo declaring absurd dimensions cannot allocate past a
     // ceiling (a zero-click DoS otherwise); see `crate::bounded_image`.
     crate::bounded_image::install(ctx);
+    crate::shared::install(ctx);
     // Served by a loader that never forgets them, so `reduce_texture_memory`
     // below cannot leave an icon drawn at two sizes without bytes.
     fastframe_icons::install::<Icon>(ctx);
