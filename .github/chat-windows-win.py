@@ -3,8 +3,9 @@ checks each step, and tells how often each window drew meanwhile.
 
     python chat-windows-win.py <binary> <output directory> [page,...] [look]
 
-Needs an interactive session and nothing but Python. With `look` it only opens
-the page and takes the pictures.
+Needs an interactive session and nothing but Python. With `look` it only takes
+pictures of the page, in the window it starts with and in a new one: a demo
+gets its theme too late for the first to be made transparent.
 """
 
 import collections
@@ -23,6 +24,8 @@ DESK = pathlib.Path(sys.argv[2]).resolve()
 PAGE = sys.argv[3] if len(sys.argv) > 3 else "chat-windows"
 LOOK = "look" in sys.argv[4:]
 MAIN, ONE, TWO = "ZapFast", "Grace Hopper", "Family"
+# "Open in new window", from where the chat was clicked.
+MENU = (60, 24)
 
 user32 = ctypes.WinDLL("user32", use_last_error=True)
 gdi32 = ctypes.WinDLL("gdi32", use_last_error=True)
@@ -46,6 +49,7 @@ for function, result, arguments in [
     (user32.GetWindowLongPtrW, ctypes.c_ssize_t, [w.HWND, ctypes.c_int]),
     (user32.SetProcessDpiAwarenessContext, w.BOOL, [ctypes.c_void_p]),
     (user32.GetDpiForWindow, w.UINT, [w.HWND]),
+    (user32.LoadKeyboardLayoutW, ctypes.c_ssize_t, [w.LPCWSTR, w.UINT]),
     (user32.VkKeyScanW, ctypes.c_short, [w.WCHAR]),
     (
         user32.SetWindowPos,
@@ -147,10 +151,10 @@ def press(*codes):
     send(*[key(c) for c in codes], *[key(c, flags=2) for c in reversed(codes)])
 
 
-def click(x, y):
+def click(x, y, right=False):
     user32.SetCursorPos(int(x), int(y))
-    time.sleep(0.2)
-    for flags in (2, 4):
+    time.sleep(0.3)
+    for flags in (8, 16) if right else (2, 4):
         event = INPUT(type=0)
         event.mi = MOUSEINPUT(0, 0, 0, flags, 0, 0)
         send(event)
@@ -209,9 +213,7 @@ def windows(hidden=False):
 
 def find(title, hidden=False):
     for window in windows(hidden):
-        if window["title"].startswith(title) or (
-            title == MAIN and window["title"].endswith(MAIN)
-        ):
+        if window["title"].startswith(title):
             return window
 
 
@@ -386,25 +388,99 @@ def tray():
         time.sleep(0.05)
 
 
-def typed(title, text):
-    """Types into the window, and tells whether it shows more than before."""
+def composer(window):
+    """The pixels inside the composer, right of where its placeholder ends and
+    clear of its edge, which changes with the focus."""
+    width, height, data = picture_of(window)
+    return [
+        data[(y * width + x) * 4 : (y * width + x) * 4 + 3]
+        for y in range(height - 85, height - 61)
+        for x in range(200, width - 70)
+    ]
+
+
+def typed(title, text, using=None):
+    """Types into the window, and tells whether its composer shows more."""
     act(title, "front")
     window = find(title)
-    before = picture_of(window)
-    # The composer is at the bottom, right of the attach button.
     x, y, width, height = window["at"]
-    click(x + width // 2, y + height - 45)
-    time.sleep(0.5)
-    began = time.time()
-    type_text(text)
-    took = time.time() - began
+    click(x + width // 2, y + height - 73)
     time.sleep(0.6)
-    after = picture_of(find(title))
-    lower = window["at"][2] * 4 * (window["at"][3] - 90)
-    changed = sum(
-        a != b for a, b in zip(before[2][lower::4], after[2][lower::4])
-    )
-    check(f"{title} shows what was typed", changed > 200, f"{changed} pixels, {took:.1f}s")
+    before = composer(window)
+    began = time.time()
+    (using or type_text)(text)
+    took = time.time() - began
+    time.sleep(1)
+    changed = sum(a != b for a, b in zip(before, composer(find(title))))
+    check(f"{title} shows {text!r}", changed > 150, f"{changed} pixels, {took:.1f}s")
+
+
+def german_at(_):
+    """AltGr+Q, then Ctrl+Alt+Q, on a German keyboard: each types an @."""
+    window = user32.GetForegroundWindow()
+    layout = user32.LoadKeyboardLayoutW("00000407", 0)
+    user32.PostMessageW(window, 0x50, 0, layout)  # WM_INPUTLANGCHANGEREQUEST
+    time.sleep(1)
+    type_scan(0x10, [(0x38, 1)])
+    type_scan(0x39)
+    type_scan(0x10, [(0x1D, 0), (0x38, 0)])
+
+
+def type_scan(scan, held=()):
+    """A physical key, with the ones held (scan code, extended) around it."""
+    send(*[key(scan=s, flags=8 | e) for s, e in held])
+    time.sleep(0.1)
+    send(key(scan=scan, flags=8), key(scan=scan, flags=10))
+    time.sleep(0.1)
+    send(*[key(scan=s, flags=10 | e) for s, e in reversed(held)])
+    time.sleep(0.2)
+
+
+def row(title, right=False):
+    """Clicks a chat in the main window's list."""
+    x, y = find(MAIN)["at"][:2]
+    click(x + 210, y + {ONE: 356, TWO: 560}[title], right)
+
+
+def open_from_menu(title):
+    act(MAIN, "front")
+    row(title, right=True)
+    time.sleep(1)
+    shot(f"menu of {title}")
+    x, y = find(MAIN)["at"][:2]
+    click(x + 210 + MENU[0], y + {ONE: 356, TWO: 560}[title] + MENU[1])
+    phase(f"{title} opened from the menu")
+    check(f"{title} has a window", bool(find(title)))
+    check("in front", (find(title) or {}).get("front"))
+
+
+def resize(width, height):
+    for number, window in enumerate(reversed(windows())):
+        at = 40 + number * 40
+        user32.SetWindowPos(window["id"], None, at, at, width, height, 0x14)
+
+
+def pictures(prefix):
+    for one in windows():
+        width, height, data = picture_of(one)
+        if data:
+            name = "main" if one["title"].startswith(MAIN) else one["title"].split()[0]
+            png(DESK / f"window-{prefix}-{name}.png", width, height, data)
+
+
+def look():
+    """The page in a window made once its theme is known."""
+    for title in (ONE, TWO, MAIN):
+        act(title, "close")
+        time.sleep(1)
+    tray()
+    phase("main from nothing")
+    open_from_menu(ONE)
+    phase("a window over the new main one")
+    pictures("new")
+    act(MAIN, "close")
+    phase("the chat alone")
+    pictures("alone")
 
 
 def steps():
@@ -417,13 +493,9 @@ def steps():
     check("three windows", len(found) == 3, str([one["title"] for one in found]))
     check("each on the taskbar", all(one["taskbar"] for one in found))
     check("title bars alike", len({one["dark"] for one in found}) == 1)
-    for one in found:
-        width, height, data = picture_of(one)
-        name = "main" if one["title"].endswith(MAIN) else one["title"].split()[0]
-        if data:
-            png(DESK / f"window-{name}.png", width, height, data)
+    pictures("first")
     if LOOK:
-        return
+        return look()
     check("chats draw", min(chats(rates), default=0) >= 1)
     fast = chats(busy("a busy chat with all open"))
     check("busy chats draw", min(fast, default=0) >= 10, str(fast))
@@ -441,6 +513,9 @@ def steps():
     phase("main restored")
     typed(TWO, "Typed with all of them open")
     phase("typed with all open")
+    typed(MAIN, "Typed in the main window")
+    typed(TWO, "@ @", german_at)
+    phase("an at sign on a German keyboard")
 
     before = find(TWO)["at"]
     act(TWO, "maximize")
@@ -495,8 +570,27 @@ def steps():
     check("no window is left", not windows(), str([one["title"] for one in windows()]))
     tray()
     phase("main from nothing")
-    check("main alone", [one["title"].endswith(MAIN) for one in windows()] == [True])
+    check("main alone", [one["title"].startswith(MAIN) for one in windows()] == [True])
     check("in front", (find(MAIN) or {}).get("front"))
+
+    open_from_menu(ONE)
+    act(MAIN, "front")
+    row(ONE)
+    phase("its chat clicked in the main window")
+    check("its window comes forward", (find(ONE) or {}).get("front"))
+    open_from_menu(TWO)
+
+    # Small, so that drawing without a graphics card is not what limits them.
+    resize(420, 420)
+    small = chats(busy("small and busy with all open"))
+    act(MAIN, "minimize")
+    slow = chats(busy("small and busy with main minimized"))
+    check("as often as before", min(slow, default=0) >= 0.7 * min(small), f"{small} {slow}")
+    act(MAIN, "restore")
+    time.sleep(1)
+    act(MAIN, "close")
+    slow = chats(busy("small and busy with main closed"))
+    check("as often as before", min(slow, default=0) >= 0.7 * min(small), f"{small} {slow}")
 
 
 # Only for this session: lets the script bring windows forward as a click does.
