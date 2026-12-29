@@ -27,6 +27,8 @@ const GROUP: &str = "15550001111-1500000000@g.us";
 struct Shown {
     title: String,
     texts: Vec<String>,
+    /// The pictures of the main window that were gone before it was painted.
+    lost: Vec<egui::TextureId>,
 }
 
 /// What there is of the window eframe runs on.
@@ -122,6 +124,13 @@ fn texts(shape: &egui::Shape, out: &mut Vec<String>) {
     }
 }
 
+fn pictures(shape: &egui::Shape, out: &mut Vec<egui::TextureId>) {
+    match shape {
+        egui::Shape::Vec(shapes) => shapes.iter().for_each(|shape| pictures(shape, out)),
+        shape => out.push(shape.texture_id()),
+    }
+}
+
 fn raw_input(
     viewport: ViewportId,
     size: egui::Vec2,
@@ -209,7 +218,7 @@ impl Desk {
                 title: chat
                     .and_then(|chat| chat.title)
                     .unwrap_or_else(|| "ZapFast".to_owned()),
-                texts: Vec::new(),
+                ..Default::default()
             },
         );
         self.app.take_window_activation();
@@ -234,7 +243,7 @@ impl Desk {
                 move |viewport, builder, output| {
                     let mut drawn = Shown {
                         title: builder.title.clone().unwrap_or_default(),
-                        texts: Vec::new(),
+                        ..Default::default()
                     };
                     for clipped in &output.shapes {
                         texts(&clipped.shape, &mut drawn.texts);
@@ -305,7 +314,12 @@ impl Desk {
         let mut drawn = Shown::default();
         for clipped in &output.shapes {
             texts(&clipped.shape, &mut drawn.texts);
+            pictures(&clipped.shape, &mut drawn.lost);
         }
+        let textures = self.ctx.tex_manager();
+        drawn
+            .lost
+            .retain(|picture| textures.read().meta(*picture).is_none());
         for command in &output.viewport_output[&ViewportId::ROOT].commands {
             match command {
                 ViewportCommand::Close => self.told_to_close = true,
@@ -541,6 +555,30 @@ fn each_window_copies_its_own_messages() {
     assert!(!main.iter().any(|row| row.contains("From Ann")), "{main:?}");
     assert!(own.iter().any(|row| row.contains("From Ann")), "{own:?}");
     assert!(!own.iter().any(|row| row.contains("From Bob")), "{own:?}");
+}
+
+#[test]
+fn a_window_drawn_more_often_leaves_the_main_one_its_icons() {
+    let mut desk = Desk::new();
+    let ann = desk.open_apart(ANN);
+    let ann = desk.viewport(ann);
+    // As when its text grows by a line, which lays the window out twice.
+    desk.ctx.on_end_pass(
+        "fixture",
+        std::sync::Arc::new(move |ui| {
+            if ui.ctx().viewport_id() == ann {
+                ui.ctx().request_discard("fixture");
+            }
+        }),
+    );
+    for _ in 0..20 {
+        desk.settle();
+        let shown = desk.shown.borrow();
+        let lost = &shown[&ViewportId::ROOT].lost;
+        assert!(lost.is_empty(), "{lost:?}");
+    }
+    let passes = |window| desk.ctx.cumulative_pass_nr_for(window);
+    assert!(passes(ann) > passes(ViewportId::ROOT));
 }
 
 #[test]
