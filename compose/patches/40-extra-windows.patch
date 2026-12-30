@@ -1,8 +1,8 @@
 diff --git a/src/app.rs b/src/app.rs
-index 979310c195962207176488205e80ed65b2334d04..7e4f0f51658d6b1eed46d96fa38d22ce64dacde4 100644
+index cfd8847a884fc602ea8a32262e2c1bda5aa98f2b..007c6ea2822d92067c5ae9195239291b4a468dcd 100644
 --- a/src/app.rs
 +++ b/src/app.rs
-@@ -2453,6 +2453,7 @@ impl App {
+@@ -2470,6 +2470,7 @@ impl App {
  
      /// Restores the active account's remembered chat draft into the window composer.
      fn restore_composer(&mut self) {
@@ -10,7 +10,7 @@ index 979310c195962207176488205e80ed65b2334d04..7e4f0f51658d6b1eed46d96fa38d22ce
          // Whatever the composer held is not a link's text any more.
          self.prefilled = None;
          if let Some(id) = self.open_chat.clone() {
-@@ -4955,6 +4956,9 @@ impl App {
+@@ -5000,6 +5001,9 @@ impl App {
      }
  
      pub(crate) fn apply_backend_event(&mut self, event: Event, live: bool) {
@@ -20,7 +20,7 @@ index 979310c195962207176488205e80ed65b2334d04..7e4f0f51658d6b1eed46d96fa38d22ce
          match event {
              Event::StorageStats {
                  stats,
-@@ -8212,6 +8216,9 @@ impl App {
+@@ -8313,6 +8317,9 @@ impl App {
  
      /// Opens an eligible chat, parking the previous draft and restoring this chat's composer.
      fn open_chat(&mut self, id: ChatId) {
@@ -30,7 +30,7 @@ index 979310c195962207176488205e80ed65b2334d04..7e4f0f51658d6b1eed46d96fa38d22ce
          // Community parent containers are browsed in Communities, not opened as conversations.
          if self
              .chat(&id)
-@@ -9458,6 +9465,9 @@ impl App {
+@@ -9558,6 +9565,9 @@ impl App {
  
      /// Applies one model action after drawing the views, respecting the app lock and account state.
      fn apply(&mut self, action: Action, ctx: &egui::Context) {
@@ -40,7 +40,7 @@ index 979310c195962207176488205e80ed65b2334d04..7e4f0f51658d6b1eed46d96fa38d22ce
          self.all_unread_stale = true;
          if self.app_lock.is_locked() && !allowed_while_locked(&action) {
              // A clicked notification opens its message once unlocked, and a
-@@ -13475,6 +13485,9 @@ impl App {
+@@ -13607,6 +13617,9 @@ impl App {
      /// window: media stops, a recording is discarded, the locked-chats folder
      /// closes, and notifications already on the desktop are withdrawn.
      pub fn lock_app(&mut self) {
@@ -50,7 +50,7 @@ index 979310c195962207176488205e80ed65b2334d04..7e4f0f51658d6b1eed46d96fa38d22ce
          if self.settings.app_lock_hash.is_none() || self.app_lock.is_locked() {
              return;
          }
-@@ -15930,6 +15943,7 @@ fn notification_eligible(chat: &Chat, now: i64, message_at: i64, for_us: bool) -
+@@ -16083,6 +16096,7 @@ fn notification_eligible(chat: &Chat, now: i64, message_at: i64, for_us: bool) -
  
  mod calls;
  pub use calls::CallPerson;
@@ -933,10 +933,10 @@ index 0000000000000000000000000000000000000000..1f8cd16fa8982a1739799ccef6cc60e9
 +}
 diff --git a/src/app/windows/mod.rs b/src/app/windows/mod.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..f548a8068a1f3c8447c1cfba058f62869970553e
+index 0000000000000000000000000000000000000000..c0229a571de4e70d3dd4324e29e6309ad284cd93
 --- /dev/null
 +++ b/src/app/windows/mod.rs
-@@ -0,0 +1,32 @@
+@@ -0,0 +1,34 @@
 +//! Extra windows: a chat, or another account, in a window of its own.
 +//!
 +//! Upstream plans multiple windows (#578). Until it has them, this edition
@@ -948,7 +948,8 @@ index 0000000000000000000000000000000000000000..f548a8068a1f3c8447c1cfba058f6286
 +//! picture, [`prefs`] which settings a window keeps for itself, [`presence`]
 +//! when an account's worker hears that someone looks at it, and
 +//! [`receipts`] which group message's receipts it follows. [`labels`] words
-+//! what the windows say, and [`shell`] runs the windows.
++//! what the windows say, [`textures`] keeps the icons they share until every
++//! window has drawn, and [`shell`] runs the windows.
 +//!
 +//! The hooks: `ui` in the binary's frame, `logic` in its every pass and
 +//! `close_all` before it saves on quitting; `chat_menu` in the chat row's
@@ -966,6 +967,7 @@ index 0000000000000000000000000000000000000000..f548a8068a1f3c8447c1cfba058f6286
 +mod presence;
 +mod receipts;
 +mod shell;
++mod textures;
 +
 +pub(crate) use shell::{account_menu, chat_menu, claim, elsewhere, locking, redirect, restoring};
 +pub use shell::{close_all, logic, ui};
@@ -1800,10 +1802,10 @@ index 0000000000000000000000000000000000000000..d2cdd6367a6ad56461a26648ec878403
 +}
 diff --git a/src/app/windows/shell.rs b/src/app/windows/shell.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..e8d6536299526bdcde368310398be91888881302
+index 0000000000000000000000000000000000000000..a32a03e68f2e6bdd5ae5d1cf2ea9e238666216bf
 --- /dev/null
 +++ b/src/app/windows/shell.rs
-@@ -0,0 +1,1236 @@
+@@ -0,0 +1,1244 @@
 +//! Runs the extra windows. Each one is a second [`App`], drawn in an egui
 +//! viewport of its own. The account it shows stays in the main window's
 +//! list, where the roster, the tray and the events go on finding it, and is
@@ -1818,6 +1820,7 @@ index 0000000000000000000000000000000000000000..e8d6536299526bdcde368310398be918
 +use super::events::{self, Gone, View};
 +use super::policy::{self, Decision, Held, Holder, Kind, Request, Window, WindowId};
 +use super::receipts::{self, Watch};
++use super::textures::Textures;
 +use super::{labels, pictures, prefs, presence};
 +use crate::account::Account;
 +use crate::app::{App, AttachmentId};
@@ -1853,6 +1856,7 @@ index 0000000000000000000000000000000000000000..e8d6536299526bdcde368310398be918
 +    let ctx = ui.ctx().clone();
 +    let mut windows = WINDOWS.take();
 +    let passed_on = windows.frame(main, &ctx);
++    windows.textures.sweep();
 +    WINDOWS.set(windows);
 +    // With the windows back in place, so the hooks this runs see them.
 +    hand_on(main, passed_on, &ctx);
@@ -1885,6 +1889,7 @@ index 0000000000000000000000000000000000000000..e8d6536299526bdcde368310398be918
 +/// account online, though it may not be drawn again for a while.
 +pub fn logic(main: &mut App, ctx: &egui::Context) {
 +    let mut windows = WINDOWS.take();
++    windows.textures.install(ctx);
 +    // What the main window just told its worker in its own work, before
 +    // anything in this pass turns it to another account.
 +    windows.hear_main(main);
@@ -2166,6 +2171,8 @@ index 0000000000000000000000000000000000000000..e8d6536299526bdcde368310398be918
 +    clock: u64,
 +    /// The windows were drawn since the app's last pass.
 +    drawn: bool,
++    /// What the main window and these draw their icons from.
++    textures: Textures,
 +}
 +
 +impl Windows {
@@ -3040,6 +3047,336 @@ index 0000000000000000000000000000000000000000..e8d6536299526bdcde368310398be918
 +        // As the main window: no frame when ZapFast draws its own title bar.
 +        .with_decorations(!fastframe_titlebar::enabled())
 +}
++
++#[cfg(test)]
++mod tests;
+diff --git a/src/app/windows/shell/tests.rs b/src/app/windows/shell/tests.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..89c6a5e76b9c155b24025543de6d9f80c73427cc
+--- /dev/null
++++ b/src/app/windows/shell/tests.rs
+@@ -0,0 +1,175 @@
++//! The main window and an extra one, drawn headless the way eframe draws
++//! them: the extra one inside the main window's frame.
++
++use std::sync::Arc;
++
++use egui::{TextureId, ViewportId};
++
++use super::*;
++use crate::app::Conversation;
++use crate::backend::LinkStatus;
++use crate::model::{Content, Delivery};
++use crate::settings::Settings;
++
++const ANN: &str = "15550001111@s.whatsapp.net";
++const BOB: &str = "15550002222@s.whatsapp.net";
++
++struct Desk {
++    app: App,
++    ctx: egui::Context,
++    _directory: tempfile::TempDir,
++}
++
++fn message(chat: &str) -> Message {
++    Message {
++        id: "m1".into(),
++        chat: chat.into(),
++        sender: chat.into(),
++        sender_name: None,
++        from_me: false,
++        timestamp: crate::util::now(),
++        history_order: None,
++        content: Content::text("Hello"),
++        status: Delivery::None,
++        delivered_at: None,
++        read_at: None,
++        quoted: None,
++        reactions: Vec::new(),
++        edited: false,
++        mentions: Vec::new(),
++        forwarded: false,
++        thumbnail: None,
++    }
++}
++
++fn input(viewport: ViewportId, size: [f32; 2]) -> egui::RawInput {
++    let mut input = egui::RawInput {
++        viewport_id: viewport,
++        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size.into())),
++        ..Default::default()
++    };
++    input.viewports.entry(viewport).or_default().focused = Some(viewport == ViewportId::ROOT);
++    input
++}
++
++fn pictures(shape: &egui::Shape, out: &mut Vec<TextureId>) {
++    match shape {
++        egui::Shape::Vec(shapes) => shapes.iter().for_each(|shape| pictures(shape, out)),
++        shape => out.push(shape.texture_id()),
++    }
++}
++
++impl Desk {
++    /// Two chats, one of them open in the main window.
++    fn new() -> Self {
++        // A test before this one on the same thread may have left its own.
++        WINDOWS.set(Windows::default());
++        let directory = tempfile::tempdir().unwrap();
++        let mut app = App::headless(AppDirs::under(directory.path()), Settings::default()).0;
++        let account = &mut app.accounts[0];
++        account.link = LinkStatus::Connected;
++        for (id, name) in [(ANN, "Ann"), (BOB, "Bob")] {
++            let mut chat = Chat::new(id.into(), name.into());
++            chat.last_activity = crate::util::now();
++            account.chats.push(chat);
++            account.conversations.insert(
++                id.into(),
++                Conversation {
++                    messages: vec![message(id)],
++                    complete: true,
++                    requested: true,
++                    ..Default::default()
++                },
++            );
++        }
++        app.actions.push(Action::OpenChat(BOB.into()));
++        let mut desk = Self {
++            app,
++            ctx: egui::Context::default(),
++            _directory: directory,
++        };
++        desk.make_window();
++        desk
++    }
++
++    /// Makes the main window, as at the start and each time it comes back
++    /// from the tray: with an egui context of its own.
++    fn make_window(&mut self) {
++        self.ctx = egui::Context::default();
++        self.app.attach(&self.ctx);
++        self.ctx.set_embed_viewports(false);
++        egui::Context::set_immediate_viewport_renderer(|ctx, mut window| {
++            let input = input(window.ids.this, policy::size(Kind::Chat));
++            let mut output = ctx.run_ui(input, |ui| (window.viewport_ui_cb)(ui));
++            output.textures_delta.clear();
++        });
++        for _ in 0..3 {
++            self.frame();
++        }
++    }
++
++    /// One frame of every window, in the order of the binary's shell. The
++    /// pictures of the main window that are gone before it is painted.
++    fn frame(&mut self) -> Vec<TextureId> {
++        let app = &mut self.app;
++        let input = input(ViewportId::ROOT, [1180.0, 780.0]);
++        let mut output = self.ctx.run_ui(input, |ui| {
++            app.background_frame(ui.ctx());
++            super::logic(app, ui.ctx());
++            app.window_logic(ui.ctx());
++            app.frame_ui(ui);
++            super::ui(app, ui);
++        });
++        output.textures_delta.clear();
++        let mut lost = Vec::new();
++        for clipped in &output.shapes {
++            pictures(&clipped.shape, &mut lost);
++        }
++        assert!(!lost.is_empty(), "the main window drew nothing");
++        let textures = self.ctx.tex_manager();
++        lost.retain(|picture| textures.read().meta(*picture).is_none());
++        lost
++    }
++
++    /// Opens a chat in a window of its own, laid out twice in every frame, as
++    /// when its text grows by a line. The main window must keep its icons.
++    fn beside_a_busy_window(&mut self) {
++        ask(Request::Chat {
++            account: AccountId::first(),
++            chat: ANN.into(),
++        });
++        self.frame();
++        let extra = WINDOWS.with_borrow(|windows| {
++            let [extra] = &windows.open[..] else {
++                panic!("{} extra windows", windows.open.len());
++            };
++            extra.viewport()
++        });
++        self.ctx.on_end_pass(
++            "fixture",
++            Arc::new(move |ui| {
++                if ui.ctx().viewport_id() == extra {
++                    ui.ctx().request_discard("fixture");
++                }
++            }),
++        );
++        for frame in 0..20 {
++            let lost = self.frame();
++            assert!(lost.is_empty(), "frame {frame}: {lost:?}");
++        }
++        let passes = |viewport| self.ctx.cumulative_pass_nr_for(viewport);
++        assert!(passes(extra) > passes(ViewportId::ROOT));
++    }
++}
++
++#[test]
++fn a_busy_extra_window_leaves_the_main_one_its_icons() {
++    Desk::new().beside_a_busy_window();
++}
++
++#[test]
++fn a_main_window_back_from_the_tray_keeps_its_icons_too() {
++    let mut desk = Desk::new();
++    desk.make_window();
++    desk.beside_a_busy_window();
++}
+diff --git a/src/app/windows/textures.rs b/src/app/windows/textures.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..851e9f472874decf39ccef8da7f4c274a287529e
+--- /dev/null
++++ b/src/app/windows/textures.rs
+@@ -0,0 +1,140 @@
++//! The icons' textures, which every window draws from.
++//!
++//! egui has a texture for every size an `.svg` is drawn at. After each pass of
++//! a window it frees the sizes not drawn lately, going by how many passes that
++//! one window has had. An extra window that had more of them than the main one,
++//! as when its text grew by a line, freed the icons the main window had just
++//! drawn, before they were painted. Here they are freed once a frame, after
++//! every window has drawn.
++
++use std::sync::Arc;
++use std::sync::atomic::{AtomicU64, Ordering};
++
++use egui::load::{DefaultTextureLoader, SizeHint, TextureLoadResult, TextureLoader};
++
++#[derive(Default)]
++pub struct Textures(Arc<Loader>);
++
++impl Textures {
++    /// Has the windows of `ctx` share their textures until [`Self::sweep`].
++    /// Call it at every pass: the main window has a new context each time it
++    /// comes back from the tray.
++    pub fn install(&mut self, ctx: &egui::Context) {
++        if !ctx.is_loader_installed(Loader::ID) {
++            self.0 = Arc::default();
++            ctx.add_texture_loader(self.0.clone());
++        }
++    }
++
++    /// Frees the sizes no window drew. Call it once a frame, after every
++    /// window has drawn, with or without extra windows open.
++    pub fn sweep(&self) {
++        let frame = self.0.frames.fetch_add(1, Ordering::Relaxed) + 1;
++        self.0.egui.end_pass(frame);
++    }
++}
++
++/// egui's own loader, but for `end_pass`, whose part [`Textures::sweep`] takes.
++#[derive(Default)]
++struct Loader {
++    egui: DefaultTextureLoader,
++    frames: AtomicU64,
++}
++
++impl Loader {
++    const ID: &'static str = concat!(module_path!(), "::Loader");
++}
++
++impl TextureLoader for Loader {
++    fn id(&self) -> &str {
++        Self::ID
++    }
++
++    fn load(
++        &self,
++        ctx: &egui::Context,
++        uri: &str,
++        options: egui::TextureOptions,
++        size: SizeHint,
++    ) -> TextureLoadResult {
++        self.egui.load(ctx, uri, options, size)
++    }
++
++    fn forget(&self, uri: &str) {
++        self.egui.forget(uri);
++    }
++
++    fn forget_all(&self) {
++        self.egui.forget_all();
++    }
++
++    fn byte_size(&self) -> usize {
++        self.egui.byte_size()
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    const ICON: &str = "bytes://fixture.svg";
++    const SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8">
++        <path d="M0 0h8v8z"/></svg>"#;
++
++    /// The texture of the icon, drawn at `side` points.
++    fn icon(ctx: &egui::Context, side: u32) -> egui::TextureId {
++        let size = SizeHint::Size {
++            width: side,
++            height: side,
++            maintain_aspect_ratio: true,
++        };
++        match ctx.try_load_texture(ICON, Default::default(), size) {
++            Ok(egui::load::TexturePoll::Ready { texture }) => texture.id,
++            Ok(_) => panic!("the icon is still loading"),
++            Err(error) => panic!("{error}"),
++        }
++    }
++
++    #[test]
++    fn a_size_is_let_go_once_no_window_draws_it() {
++        let ctx = egui::Context::default();
++        egui_extras::install_image_loaders(&ctx);
++        ctx.include_bytes(ICON, SVG);
++        ctx.set_embed_viewports(false);
++        egui::Context::set_immediate_viewport_renderer(|ctx, mut window| {
++            let mut input = egui::RawInput {
++                viewport_id: window.ids.this,
++                ..Default::default()
++            };
++            input.viewports.entry(window.ids.this).or_default();
++            let mut output = ctx.run_ui(input, |ui| (window.viewport_ui_cb)(ui));
++            output.textures_delta.clear();
++        });
++        let extra = egui::ViewportId::from_hash_of("extra");
++        let kept = |id| ctx.tex_manager().read().meta(id).is_some();
++        let mut textures = Textures::default();
++        let mut large = None;
++        for frame in 0..8 {
++            let mut small = None;
++            let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
++                let ctx = ui.ctx();
++                textures.install(ctx);
++                small = Some(icon(ctx, 16));
++                if frame < 5 {
++                    ctx.show_viewport_immediate(extra, Default::default(), |ui, _| {
++                        // Laid out twice a frame, so its count runs ahead.
++                        ui.ctx().request_discard("fixture");
++                        large = Some(icon(ui.ctx(), 32));
++                    });
++                }
++                textures.sweep();
++            });
++            output.textures_delta.clear();
++            assert!(small.is_some_and(kept), "the main window's, frame {frame}");
++            if frame < 5 {
++                assert!(large.is_some_and(kept), "the extra one's, frame {frame}");
++            }
++        }
++        assert!(!large.is_some_and(kept), "a size no window draws is let go");
++    }
++}
 diff --git a/src/main.rs b/src/main.rs
 index 7d89f9667bdd46675e033804456b9f7447bf9124..cd19c9316caa042bc09a6e9aa1ae2f57cca00427 100644
 --- a/src/main.rs
@@ -3081,10 +3418,10 @@ index c8b431e118c4084a085b9fd2aab54d4f819730d7..0de47939420e9029318c108e0f6bddc3
              if widgets::menu_item(
                  ui,
 diff --git a/src/ui/chats.rs b/src/ui/chats.rs
-index 3209438633d7f8a16aa2fb606ba312f376d13ebf..00c0b941cc6e27573775e5f7e57c372ab8c27b57 100644
+index e4206bfc9525e80aada982c435da386e6c9adcdf..67c532f60ff1bec4eabf5c43f7ed0a7294ad6127 100644
 --- a/src/ui/chats.rs
 +++ b/src/ui/chats.rs
-@@ -2869,6 +2869,7 @@ fn compact_badge_center(avatar: Rect) -> egui::Pos2 {
+@@ -2883,6 +2883,7 @@ fn compact_badge_center(avatar: Rect) -> egui::Pos2 {
  }
  
  fn context_menu(app: &mut App, ui: &mut fastframe_ui::MenuUi<'_>, chat: &Chat) {
