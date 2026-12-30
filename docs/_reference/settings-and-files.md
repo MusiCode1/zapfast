@@ -35,6 +35,14 @@ by hand cannot be opened, because its key in the keyring belongs to the folder
 it was made in. For a second set of numbers, change all three. Only one ZapFast
 runs at a time, whatever its folders.
 
+On Windows, launching ZapFast from a packaged app can put its files in the
+launcher's private LocalCache folder. When Windows exposes that copy of the
+archive through a merged folder, ZapFast checks the credential for the actual
+file location. Launching from outside the package can show a separate profile.
+To use the original profile, set the three variables above to its existing
+folders. Do not move the archive or reset the link. Removing the launcher can
+also remove its private files.
+
 Back up the archive if you need its history. WhatsApp sends only recent
 history to a new device, although ZapFast can request some older messages from
 the phone. Clearing the media cache makes ZapFast download attachments again.
@@ -172,13 +180,15 @@ name or description, in the interface language or in English.
   Message contents, names, and logs are never translated. In Arabic and
   Hebrew the interface is mirrored to read from the right: the chat list sits
   on the right, rows start with their picture on the right, and back arrows
-  point right. Your messages sit on the left. The window's own buttons stay in
-  their corner.
+  point right. Your messages sit on the left. The desktop's own window buttons
+  stay in their corner; the ones ZapFast draws (Custom title bar) move to the
+  opposite one, away from the chat list.
 - **Custom title bar** (Windows and Linux, off by default): ZapFast draws
   its own title bar instead of the desktop's. The window buttons sit in the
   top corner of whichever pane is there (the open chat's header, the info
   panel, Settings, the Calls page, the call screen), on the left or the
-  right as GNOME's button layout says, or Windows' three square buttons;
+  right as GNOME's button layout says, or Windows' three square buttons (on
+  the other side in Arabic and Hebrew);
   the headers drag the window and a double-click maximizes or restores it,
   and the window's edges resize it. Turning it on or off replaces the
   window at once, keeping the open chat and any call. It is off by default
@@ -372,12 +382,11 @@ hints under the message box** in the Keyboard shortcuts dialog brings it back),
 **Also save to your phone's contacts** where you add or rename a contact, voice
 playback speed, and the chat list and search pane widths.
 
-Development builds also remember the window's size, position, and maximized
-state in `settings.json`, including when reopening from the tray or a
-notification. The window opens at the same size whatever the interface's
-zoom. On Wayland the compositor controls placement, so ZapFast keeps the size
-without choosing the position. These window changes and **Keep chats
-archived** are not yet included in 0.19.0.
+ZapFast also remembers the window's size, position, and maximized state in
+`settings.json`, including when reopening from the tray or a notification. The
+window opens at the same size whatever the interface's zoom. On Wayland the
+compositor controls placement, so ZapFast keeps the size without choosing the
+position.
 
 Labels always get a chip each, in a row under the filter chips, once a label
 exists. They are kept in the message archive, next to your chats, and never
@@ -405,8 +414,14 @@ Voice messages and videos stop, and a recording in progress is discarded.
 
 Wrong passwords make the next try wait, up to half a minute. **Forgot
 password? Unlink this computer** is the only way back in without it: it
-unlinks this computer and deletes the chats stored here. Any unlink, including
-one from your phone, turns the app lock off.
+unlinks this computer and deletes the chats stored here. The app lock turns
+off once no account is left here, also when you unlink from your phone. If the
+message archive of an account does not open, ZapFast cannot delete its chats:
+the app lock stays on and the lock screen says so. Unlock the keyring if it is
+locked, or restore the original one if the archive's key is missing, as described
+under [Archive encryption](#archive-encryption). Then quit ZapFast, start it
+again, and unlink. Closing the window can leave it running, and **Start over…**
+is there only while ZapFast is unlocked.
 
 The app lock keeps people using this computer out of your chats; it encrypts
 nothing beyond the archive, and someone who can edit your files can remove it

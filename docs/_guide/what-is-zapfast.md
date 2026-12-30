@@ -30,8 +30,8 @@ RAM, compared with 1.13 GB for WhatsApp Web and its Chromium processes.
   restart, and older messages are fetched from your phone as you scroll.
 - **Sends common message types.** Send formatted text, replies, edits,
   reactions, forwards, pictures, files, stickers, GIFs, and recorded voice
-  messages. You can add captions to attachments and send one photo as a
-  WhatsApp view-once message.
+  messages. You can add captions to attachments and send one photo or
+  video as a WhatsApp view-once message.
 - **Makes calls.** Place and answer one-to-one voice and video calls, with
   mute, camera and a choice of microphone, speaker and camera, and see every
   call, group calls included, in its chat and on the Calls page.
@@ -76,11 +76,6 @@ ZapFast does not currently support:
   interactive messages. Use these in WhatsApp Web or on your phone. Embedded
   videos, carousel documents, and templates without readable text
   also need another client.
-
-In **0.19.0**, **Delete for me** for individual messages affects only the local
-copy. Syncing these deletions with the phone and other linked devices is now
-implemented on main, but has not yet been released. See
-[deletion behavior](/using-zapfast/#writing).
 
 When reporting [an issue](https://github.com/crmne/zapfast/issues), include
 what happened, what you expected, and when it happened. This helps match the

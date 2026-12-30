@@ -400,6 +400,8 @@ const MIGRATIONS: &[(&str, &str, &str)] = &[
     ("contacts", "first_name", "TEXT"),
     // Whether the phone's address book saved the contact, for status audiences.
     ("contacts", "saved", "INTEGER NOT NULL DEFAULT 0"),
+    // Set while a contact is deleted: history from before still names them.
+    ("contacts", "removed", "INTEGER NOT NULL DEFAULT 0"),
     // A status's own protobuf, so its picture can be downloaded again, and
     // whether the last download failed.
     ("statuses", "raw", "BLOB"),
@@ -852,17 +854,19 @@ impl Archive {
         Ok(())
     }
 
-    /// Updates group subject, members, and posting permission.
+    /// Updates group subject, members, and posting permission. Returns whether
+    /// the subject renamed something in the cached communities.
     pub fn set_group_info(
         &self,
         id: &str,
         name: Option<&str>,
         participants: &[String],
         read_only: bool,
-    ) -> Result<()> {
+    ) -> Result<bool> {
         // Incomplete metadata must not erase a subject learned from history.
         // Keep unresolved subjects eligible for another metadata request.
         let name = name.filter(|name| !name.trim().is_empty());
+        let batch = Batch::begin(&self.connection)?;
         self.connection.execute(
             "UPDATE chats SET name = COALESCE(?2, name), participants = ?3, read_only = ?4,
                 group_subject_known = CASE WHEN ?2 IS NOT NULL THEN 1 ELSE group_subject_known END
@@ -874,7 +878,27 @@ impl Archive {
                 read_only
             ],
         )?;
-        Ok(())
+        let renamed = match name {
+            Some(name) => self.rename_in_communities(id, name)?,
+            None => false,
+        };
+        batch.commit()?;
+        Ok(renamed)
+    }
+
+    /// Gives a renamed group its new name in the cached communities, whether
+    /// it is one of a community's groups or the community itself. Returns
+    /// whether it had another name there; one that did not writes nothing.
+    fn rename_in_communities(&self, id: &str, name: &str) -> Result<bool> {
+        let groups = self.connection.execute(
+            "UPDATE community_subgroups SET name = ?2 WHERE subgroup_id = ?1 AND name != ?2",
+            params![id, name],
+        )?;
+        let communities = self.connection.execute(
+            "UPDATE communities SET name = ?2 WHERE id = ?1 AND name != ?2",
+            params![id, name],
+        )?;
+        Ok(groups + communities > 0)
     }
 
     /// Stores a fetched description, keeping an empty value distinct from
@@ -1160,12 +1184,17 @@ impl Archive {
             .unwrap_or(false))
     }
 
-    pub fn rename_chat(&self, id: &str, name: &str) -> Result<()> {
+    /// Renames a chat. Returns whether that renamed something in the cached
+    /// communities too.
+    pub fn rename_chat(&self, id: &str, name: &str) -> Result<bool> {
+        let batch = Batch::begin(&self.connection)?;
         self.connection.execute(
             "UPDATE chats SET name = ?2, group_subject_known = 1 WHERE id = ?1",
             params![id, name],
         )?;
-        Ok(())
+        let renamed = self.rename_in_communities(id, name)?;
+        batch.commit()?;
+        Ok(renamed)
     }
 
     /// Apply archive state in timestamp order, like pin and mute, so history
@@ -3635,7 +3664,8 @@ impl Archive {
                     ELSE excluded.first_name END,
                 full_name = COALESCE(excluded.full_name, full_name),
                 push_name = COALESCE(excluded.push_name, push_name),
-                saved = MAX(contacts.saved, excluded.saved)",
+                saved = MAX(contacts.saved, excluded.saved),
+                removed = CASE WHEN excluded.saved THEN 0 ELSE removed END",
             params![
                 contact.id,
                 contact.full_name,
@@ -3682,13 +3712,24 @@ impl Archive {
         rows.collect()
     }
 
-    /// Records whether the phone's address book has the contact saved.
-    pub fn set_contact_saved(&self, id: &str, saved: bool) -> Result<()> {
+    /// Drops a contact's saved name, keeping the name they gave themselves.
+    /// They count as deleted until the address book saves them again.
+    pub fn forget_contact(&self, id: &str) -> Result<()> {
         self.connection.execute(
-            "UPDATE contacts SET saved = ?2 WHERE id = ?1",
-            params![id, i64::from(saved)],
+            "UPDATE contacts SET saved = 0, removed = 1, full_name = NULL, first_name = NULL
+             WHERE id = ?1",
+            params![id],
         )?;
         Ok(())
+    }
+
+    /// Whether the contact was deleted and not saved again since.
+    pub fn contact_removed(&self, id: &str) -> Result<bool> {
+        self.connection.query_row(
+            "SELECT EXISTS (SELECT 1 FROM contacts WHERE id = ?1 AND removed)",
+            params![id],
+            |row| row.get(0),
+        )
     }
 
     /// Whether any status update is filed under `sender`.
@@ -4083,6 +4124,15 @@ pub(crate) mod tests {
         assert!(!archive.in_batch_for_test());
         archive.ensure_chat("2@s.whatsapp.net", "Two").unwrap();
         assert!(archive.chat("2@s.whatsapp.net").unwrap().is_some());
+    }
+
+    /// Makes dropping a contact's saved name fail, as a full disk would.
+    pub(crate) fn set_contact_removal_failure(archive: &super::Archive, fail: bool) {
+        archive.connection.execute_batch(if fail {
+            "CREATE TRIGGER reject_contact_removal BEFORE UPDATE OF removed ON contacts WHEN NEW.removed BEGIN SELECT RAISE(ABORT, 'fixture failure'); END;"
+        } else {
+            "DROP TRIGGER reject_contact_removal"
+        }).unwrap();
     }
 
     pub(crate) fn reject_archive_updates(archive: &super::Archive) {
@@ -8885,5 +8935,63 @@ mod media_path_tests {
             .query_row("SELECT COUNT(*) FROM community_subgroups", [], |r| r.get(0))
             .unwrap();
         assert_eq!(remaining_subgroups, 0);
+    }
+
+    /// A new subject, from a rename made here or from the group's metadata,
+    /// reaches the cached communities: their groups, and themselves even
+    /// without a chat of their own.
+    #[test]
+    fn a_renamed_group_is_renamed_in_its_community() {
+        let archive = Archive::in_memory().expect("opens");
+        archive.ensure_chat("sub@g.us", "Old group").unwrap();
+        archive
+            .save_communities(&[(
+                crate::model::CommunityInfo {
+                    id: "comm@g.us".into(),
+                    name: "Old community".into(),
+                    description: None,
+                    participant_count: None,
+                    subgroups: vec![crate::model::CommunitySubgroup {
+                        id: "sub@g.us".into(),
+                        name: "Old group".into(),
+                        participant_count: None,
+                        is_default_sub_group: false,
+                        is_general_chat: false,
+                        is_hidden_group: false,
+                    }],
+                },
+                true,
+            )])
+            .unwrap();
+        let names = || {
+            let communities = archive.communities().unwrap();
+            (
+                communities[0].name.clone(),
+                communities[0].subgroups[0].name.clone(),
+            )
+        };
+        assert!(archive.rename_chat("sub@g.us", "Renamed here").unwrap());
+        assert_eq!(names(), ("Old community".into(), "Renamed here".into()));
+        assert!(
+            archive
+                .set_group_info("sub@g.us", Some("Renamed there"), &[], false)
+                .unwrap()
+        );
+        assert!(
+            archive
+                .set_group_info("comm@g.us", Some("New community"), &[], false)
+                .unwrap()
+        );
+        assert_eq!(names(), ("New community".into(), "Renamed there".into()));
+
+        // Metadata without a subject, or with the one known, changes nothing.
+        for name in [None, Some(" "), Some("Renamed there")] {
+            assert!(
+                !archive
+                    .set_group_info("sub@g.us", name, &[], false)
+                    .unwrap()
+            );
+        }
+        assert_eq!(names(), ("New community".into(), "Renamed there".into()));
     }
 }
