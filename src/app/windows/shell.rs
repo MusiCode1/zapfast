@@ -1234,3 +1234,6 @@ fn builder(kind: Kind, title: &str) -> egui::ViewportBuilder {
         // As the main window: no frame when ZapFast draws its own title bar.
         .with_decorations(!fastframe_titlebar::enabled())
 }
+
+#[cfg(test)]
+mod tests;
