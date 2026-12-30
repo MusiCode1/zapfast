@@ -553,6 +553,8 @@ def steps():
     act(MAIN, "restore")
     phase("main restored")
     typed(TWO, "Typed with all of them open", "typed with all open")
+    # On a scaled screen it can reach below the taskbar.
+    user32.SetWindowPos(find(MAIN)["id"], None, 200, 10, 0, 0, 0x15)
     typed(MAIN, "Typed in the main window", "typed in main")
     typed(TWO, "@ @", "an at sign on a German keyboard", german_at)
 
