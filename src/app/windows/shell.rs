@@ -12,6 +12,7 @@ use super::actions::{self, Route};
 use super::events::{self, Gone, View};
 use super::policy::{self, Decision, Held, Holder, Kind, Request, Window, WindowId};
 use super::receipts::{self, Watch};
+use super::textures::Textures;
 use super::{labels, pictures, prefs, presence};
 use crate::account::Account;
 use crate::app::{App, AttachmentId};
@@ -47,6 +48,7 @@ pub fn ui(main: &mut App, ui: &egui::Ui) {
     let ctx = ui.ctx().clone();
     let mut windows = WINDOWS.take();
     let passed_on = windows.frame(main, &ctx);
+    windows.textures.sweep();
     WINDOWS.set(windows);
     // With the windows back in place, so the hooks this runs see them.
     hand_on(main, passed_on, &ctx);
@@ -79,6 +81,7 @@ pub fn close_all(main: &mut App) {
 /// account online, though it may not be drawn again for a while.
 pub fn logic(main: &mut App, ctx: &egui::Context) {
     let mut windows = WINDOWS.take();
+    windows.textures.install(ctx);
     // What the main window just told its worker in its own work, before
     // anything in this pass turns it to another account.
     windows.hear_main(main);
@@ -360,6 +363,8 @@ struct Windows {
     clock: u64,
     /// The windows were drawn since the app's last pass.
     drawn: bool,
+    /// What the main window and these draw their icons from.
+    textures: Textures,
 }
 
 impl Windows {

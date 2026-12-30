@@ -9,7 +9,8 @@
 //! picture, [`prefs`] which settings a window keeps for itself, [`presence`]
 //! when an account's worker hears that someone looks at it, and
 //! [`receipts`] which group message's receipts it follows. [`labels`] words
-//! what the windows say, and [`shell`] runs the windows.
+//! what the windows say, [`textures`] keeps the icons they share until every
+//! window has drawn, and [`shell`] runs the windows.
 //!
 //! The hooks: `ui` in the binary's frame, `logic` in its every pass and
 //! `close_all` before it saves on quitting; `chat_menu` in the chat row's
@@ -27,6 +28,7 @@ mod prefs;
 mod presence;
 mod receipts;
 mod shell;
+mod textures;
 
 pub(crate) use shell::{account_menu, chat_menu, claim, elsewhere, locking, redirect, restoring};
 pub use shell::{close_all, logic, ui};
