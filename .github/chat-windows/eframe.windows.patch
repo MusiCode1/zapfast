@@ -1,0 +1,83 @@
+diff --git a/crates/eframe/src/native/glow_integration.rs b/crates/eframe/src/native/glow_integration.rs
+index 46b2c81..b831bac 100644
+--- a/crates/eframe/src/native/glow_integration.rs
++++ b/crates/eframe/src/native/glow_integration.rs
+@@ -110,10 +110,16 @@ struct GlutinWindowContext {
+ 
+     swap_interval: glutin::surface::SwapInterval,
+ 
+-    /// Wait for the desktop compositor after each swap, instead of swapping with vsync.
++    /// Wait for the desktop compositor after each frame, instead of swapping with vsync.
+     /// See `GlutinWindowContext::new`.
+     pace_with_compositor: bool,
+ 
++    /// Something was swapped in this frame, and the wait for the compositor is still to come.
++    ///
++    /// One wait is due for each frame, however many immediate viewports were drawn in it.
++    /// Were each to wait, every window shown would take another refresh of the screen.
++    compositor_wait_due: bool,
++
+     gl_config: glutin::config::Config,
+ 
+     max_texture_side: Option<usize>,
+@@ -872,6 +878,7 @@ impl GlowWinitRunning<'_> {
+             not_current_gl_context,
+             current_viewport,
+             pace_with_compositor,
++            compositor_wait_due,
+             ..
+         } = &mut *glutin;
+ 
+@@ -987,9 +994,7 @@ impl GlowWinitRunning<'_> {
+                 // egui-wgpu does the same. A no-op on other platforms.
+                 window.pre_present_notify();
+                 gl_surface.swap_buffers(context)?;
+-                if *pace_with_compositor {
+-                    wait_for_compositor();
+-                }
++                *compositor_wait_due = *pace_with_compositor;
+                 frame_timer.resume();
+             }
+ 
+@@ -1002,6 +1007,13 @@ impl GlowWinitRunning<'_> {
+             }
+         }
+ 
++        // Also when only immediate viewports were painted, since this window is hidden:
++        if core::mem::take(compositor_wait_due) {
++            frame_timer.pause();
++            wait_for_compositor();
++            frame_timer.resume();
++        }
++
+         glutin.handle_viewport_output(event_loop, &integration.egui_ctx, &viewport_output);
+ 
+         integration.report_frame_time(frame_timer.total_time_sec()); // don't count auto-save time as part of regular frame time
+@@ -1388,6 +1400,7 @@ impl GlutinWindowContext {
+             egui_ctx: egui_ctx.clone(),
+             swap_interval,
+             pace_with_compositor,
++            compositor_wait_due: false,
+             gl_config,
+             current_gl_context: None,
+             not_current_gl_context,
+@@ -1886,6 +1899,7 @@ fn render_immediate_viewport(
+         current_viewport,
+         viewports,
+         pace_with_compositor,
++        compositor_wait_due,
+         ..
+     } = &mut *glutin;
+ 
+@@ -1943,9 +1957,8 @@ fn render_immediate_viewport(
+         if let Err(err) = gl_surface.swap_buffers(current_gl_context) {
+             log::error!("swap_buffers failed: {err}");
+         }
+-        if *pace_with_compositor {
+-            wait_for_compositor();
+-        }
++        // The frame this viewport is drawn in waits once, after its own window.
++        *compositor_wait_due |= *pace_with_compositor;
+     }
+ 
+     egui_winit.handle_platform_output(window, platform_output);

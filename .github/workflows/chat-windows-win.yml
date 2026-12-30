@@ -107,6 +107,13 @@ jobs:
           $code = $LASTEXITCODE
           Move-Item result.txt desk/
           exit $code
+      # Tells how much each window slows the others down. Only numbers: how fast
+      # this machine draws without a graphics driver is not under test.
+      - if: ${{ !cancelled() && !matrix.look }}
+        shell: pwsh
+        run: |
+          $env:GALLIUM_DRIVER = 'llvmpipe'
+          python .github/chat-windows/scroll.py app/zapfast.exe scroll | Tee-Object desk/scroll.txt
       - id: name
         if: ${{ !cancelled() }}
         shell: bash

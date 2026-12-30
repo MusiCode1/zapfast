@@ -1,11 +1,12 @@
 """Opens, hides, closes and brings back the demo's windows on a Windows desktop,
 checks each step, and tells how often each window drew meanwhile.
 
-    python chat-windows-win.py <binary> <output directory> [page,...] [look]
+    python chat-windows-win.py <binary> <output directory> [page,...] [look] [rtl]
 
 Needs an interactive session and nothing but Python. With `look` it only takes
 pictures of the page, in the window it starts with and in a new one: a demo
-gets its theme too late for the first to be made transparent.
+gets its theme too late for the first to be made transparent. With `rtl` it
+clicks where a right-to-left language, such as Hebrew, puts the chat list.
 """
 
 import collections
@@ -23,6 +24,7 @@ BINARY = pathlib.Path(sys.argv[1]).resolve()
 DESK = pathlib.Path(sys.argv[2]).resolve()
 PAGE = sys.argv[3] if len(sys.argv) > 3 else "chat-windows"
 LOOK = "look" in sys.argv[4:]
+RTL = "rtl" in sys.argv[4:]
 MAIN, ONE, TWO = "ZapFast", "Grace Hopper", "Family"
 # How far above the bottom edge the first entry of a chat's menu is. The menu is
 # taller than the room below the chat, so it ends at that edge.
@@ -395,14 +397,20 @@ def tray():
         time.sleep(0.05)
 
 
+def points(window, number):
+    """Pixels for a distance measured on a screen at 100%."""
+    return round(number * window["dpi"] / 96)
+
+
 def composer(window):
     """The pixels of the composer's last line, clear of its edge, which changes
     with the focus. Any text also takes the place of the placeholder."""
     width, height, data = picture_of(window)
+    low, high, left, right = [points(window, n) for n in (85, 61, 90, 70)]
     return [
         data[(y * width + x) * 4 : (y * width + x) * 4 + 3]
-        for y in range(height - 85, height - 61)
-        for x in range(90, width - 70)
+        for y in range(height - low, height - high)
+        for x in range(left, width - right)
     ]
 
 
@@ -412,7 +420,7 @@ def typed(title, text, name, using=None):
     act(title, "front")
     window = find(title)
     x, y, width, height = window["at"]
-    click(x + width // 2, y + height - 73)
+    click(x + width // 2, y + height - points(window, 73))
     time.sleep(0.6)
     before = composer(window)
     began = time.time()
@@ -450,10 +458,18 @@ def type_scan(scan, held=()):
     time.sleep(0.2)
 
 
+def across(window, distance):
+    """That far from the edge the chat list is at."""
+    x, _, width, _ = window["at"]
+    distance = points(window, distance)
+    return x + width - distance if RTL else x + distance
+
+
 def row(title, **how):
     """Clicks a chat in the main window's list."""
-    x, y = find(MAIN)["at"][:2]
-    click(x + 210, y + {ONE: 356, TWO: 560}[title], **how)
+    main = find(MAIN)
+    down = points(main, {ONE: 356, TWO: 560}[title])
+    click(across(main, 210), main["at"][1] + down, **how)
 
 
 def opened(title, how):
@@ -467,8 +483,9 @@ def open_from_menu(title):
     row(title, right=True)
     time.sleep(1)
     shot(f"menu of {title}")
-    x, y, _, height = find(MAIN)["at"]
-    click(x + 270, y + height - FIRST_ENTRY)
+    main = find(MAIN)
+    _, y, _, height = main["at"]
+    click(across(main, 270), y + height - points(main, FIRST_ENTRY))
     opened(title, "from the menu")
 
 
